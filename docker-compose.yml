@@ -1,5 +1,9 @@
-# Server deployment: Filmzwilling behind Caddy (automatic HTTPS via Let's Encrypt).
-# Setup and hardening steps: docs/DEPLOYMENT.md. Secrets go into .env (never committed).
+# Server deployment (docs/DEPLOYMENT.md). Secrets go into .env (never committed).
+#
+# Default: the app listens only on 127.0.0.1:${FILMZWILLING_PORT:-8010}; an nginx on the host
+# terminates TLS and proxies to it (deploy/nginx/filmzwilling.conf).
+# Without an existing proxy: `docker compose --profile caddy up -d` starts Caddy with automatic
+# HTTPS on 80/443 instead.
 services:
   app:
     build: .
@@ -11,9 +15,9 @@ services:
       FILMZWILLING_SECURE_COOKIES: "1"
     volumes:
       - ./data:/data
-    # Only reachable through Caddy on the internal network, no published port.
-    expose:
-      - "8000"
+    # Loopback only: reachable for the host's nginx, not from the internet.
+    ports:
+      - "127.0.0.1:${FILMZWILLING_PORT:-8010}:8000"
     read_only: true
     tmpfs:
       - /tmp
@@ -27,6 +31,7 @@ services:
       - internal
 
   caddy:
+    profiles: ["caddy"]
     image: caddy:2-alpine
     restart: unless-stopped
     depends_on:
@@ -37,7 +42,7 @@ services:
       - "443:443"
       - "443:443/udp"
     environment:
-      FILMZWILLING_DOMAIN: ${FILMZWILLING_DOMAIN:?FILMZWILLING_DOMAIN in .env setzen}
+      FILMZWILLING_DOMAIN: ${FILMZWILLING_DOMAIN:-localhost}
     volumes:
       - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy_data:/data

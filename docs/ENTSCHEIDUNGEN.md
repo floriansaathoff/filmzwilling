@@ -321,3 +321,10 @@ oder „[4K UHD]“ werden vor der Suche entfernt. TMDB-Ergebnisse mit `media_ty
   Zahlenreihenfolge (5 → 6 springt in die zweite Reihe), sonst landete der Fokus außerhalb.
 - Geprüft mit `tests/e2e/phone_layout.mjs` (390 × 844, Touch): kein seitliches Scrollen auf
   allen Seiten, Bottom-Sheet, Filterknöpfe sichtbar, Controller auf dem Handy-Layout.
+- **nginx statt Caddy als Standard (06.12.2026).** Auf Florians Server hängen schon mehrere
+  Container hinter einem nginx auf dem Host. Die App bindet deshalb nur `127.0.0.1:8010`, nginx
+  (Datei in `deploy/nginx/`) macht TLS über certbot. Caddy bleibt als Compose-Profil `caddy` für
+  Server ohne Proxy. nginx setzt `X-Forwarded-For` auf `$remote_addr`, statt anzuhängen, sonst
+  könnte ein Client das Login-Limit mit einer erfundenen IP umgehen. `harden.sh` setzt die Firewall
+  nicht mehr zurück und fragt vor dem Einschalten von ufw, damit die anderen Dienste erreichbar
+  bleiben.
