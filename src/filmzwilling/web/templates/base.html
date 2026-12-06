@@ -30,7 +30,7 @@
   </main>
   <footer class="footer">
     <p>{{ footer }}</p>
-    <p class="muted">Bewertungsdaten: MovieLens 32M (GroupLens), nur zur persönlichen Nutzung. Design nach <a href="https://github.com/AumGupta/abyss-jellyfin" rel="noopener">Abyss</a> von Om Gupta (MIT).</p>
+    <p class="muted">Bewertungsdaten: MovieLens 32M (GroupLens), nur zur persönlichen Nutzung. Design nach <a href="https://github.com/AumGupta/abyss-jellyfin" rel="noopener">Abyss</a> von Om Gupta (MIT).{% if auth %} · <a href="/logout">Abmelden</a>{% endif %}</p>
   </footer>
   <script type="module" src="/static/js/shell.js?v={{ version }}"></script>
   {% block scripts %}{% endblock %}

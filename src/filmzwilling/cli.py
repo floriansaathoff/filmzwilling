@@ -279,7 +279,23 @@ def _start(service: FilmService, host: str, port: int, open_browser: bool, facto
         )
     if open_browser:
         threading.Timer(1.0, lambda: webbrowser.open(url)).start()
-    uvicorn.run(factory(service), host=host, port=port, log_level="warning")
+    uvicorn.run(factory(service), host=host, port=port, log_level="warning", server_header=False)
+
+
+@app.command("hash-password")
+def hash_password_cmd(
+    password: Annotated[
+        str,
+        typer.Option(prompt="Passwort", hide_input=True, confirmation_prompt=True),
+    ],
+) -> None:
+    """Passwort-Hash für FILMZWILLING_PASSWORD_HASH (Login im Servermodus) erzeugen."""
+    from filmzwilling.security import hash_password
+
+    if len(password) < 12:
+        typer.echo("Bitte mindestens 12 Zeichen verwenden.", err=True)
+        raise typer.Exit(1)
+    typer.echo(hash_password(password))
 
 
 @app.command()

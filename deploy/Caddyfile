@@ -1,0 +1,26 @@
+# Caddy fetches and renews the TLS certificate for the domain on its own and redirects
+# HTTP to HTTPS. The app adds CSP and the other security headers itself.
+{
+	admin off
+}
+
+{$FILMZWILLING_DOMAIN} {
+	encode zstd gzip
+
+	request_body {
+		max_size 10MB
+	}
+
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		-Server
+		-Via
+	}
+
+	reverse_proxy app:8000
+
+	log {
+		output stdout
+		format json
+	}
+}

@@ -24,13 +24,16 @@ src/filmzwilling/
   abandonment.py    Abbruch-Erkennung, Hinweistexte
   rating_queue.py   Warteschlange (Quellen 1 bis 4, Später, Fortschritt)
   filters.py        Filter und Sortierung der Empfehlungen, URL-Parameter
+  security.py       Servermodus: Passwort-Hash, Sitzungs-Cookie, Login-Limit, CSRF, Security-Header
   service.py        FilmService: verbindet alles, Hintergrund-Neuberechnung, Dedup per client_id
   insights.py       Data-Science-Seite: SVD-Punktwolken, Notenverteilung, Genre-Profil
   synthetic.py      synthetische Cluster-Daten (Tests und demo), demo.py baut den Demo-Ordner
   web/app.py        FastAPI-Seiten und JSON-API; templates/, static/js/, static/css/
   cli.py            typer-CLI "filmzwilling"
 tests/              pytest; fixtures/ (Mini-MovieLens, Exporte, TMDB-JSON); js/ für node --test
-docs/               ENTSCHEIDUNGEN.md (Entscheidungen mit Begründung), BERICHT.md (Stand)
+docs/               ENTSCHEIDUNGEN.md (Entscheidungen mit Begründung), BERICHT.md (Stand),
+                    DEPLOYMENT.md (Server)
+Dockerfile, docker-compose.yml, deploy/   Server: App hinter Caddy (HTTPS), harden.sh
 ```
 
 Datenfluss: `setup` schreibt `data/processed/` und trägt alle MovieLens-Filme in die Tabelle
@@ -68,6 +71,8 @@ filmzwilling demo                               # App mit synthetischen Daten, o
   `player.js`, Controller in `gamepad.js`, 3D-Kamera in `orbit.js` (WebGL in
   `datascience.js`).
   Keine npm-Abhängigkeiten, kein Build-Schritt.
+- Servermodus: Ist `FILMZWILLING_PASSWORD_HASH` gesetzt, verlangt die App einen Login. Die CSP
+  verbietet Inline-Skripte und `on…`-Attribute; neue externe Quellen in `security.py` eintragen.
 - ruff (Zeilenlänge 100) und mypy müssen sauber bleiben, Coverage mindestens 90 %.
 
 ## Stand

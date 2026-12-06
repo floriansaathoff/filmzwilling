@@ -33,6 +33,14 @@ class Settings:
     offline: bool = False
     ca_bundle: Path | None = None
     match_threshold: float = 85.0
+    password_hash: str | None = None
+    secret_key: str | None = None
+    secure_cookies: bool = False
+
+    @property
+    def auth_enabled(self) -> bool:
+        """Login is required as soon as a password hash is configured (server mode)."""
+        return self.password_hash is not None
 
     @property
     def raw_dir(self) -> Path:
@@ -75,10 +83,14 @@ def load_settings(data_dir: Path | None = None, env_file: Path | None = None) ->
     ca = _env("FILMZWILLING_CA_BUNDLE", file_values)
     offline = (_env("FILMZWILLING_OFFLINE", file_values) or "").lower() in TRUE_VALUES
     base_url = _env("TMDB_BASE_URL", file_values) or "https://api.themoviedb.org/3"
+    secure = (_env("FILMZWILLING_SECURE_COOKIES", file_values) or "").lower() in TRUE_VALUES
     return Settings(
         data_dir=Path(data_dir),
         tmdb_token=_env("TMDB_READ_TOKEN", file_values),
         tmdb_base_url=base_url,
         offline=offline,
         ca_bundle=Path(ca) if ca else None,
+        password_hash=_env("FILMZWILLING_PASSWORD_HASH", file_values),
+        secret_key=_env("FILMZWILLING_SECRET_KEY", file_values),
+        secure_cookies=secure,
     )

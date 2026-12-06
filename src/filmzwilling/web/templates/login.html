@@ -1,0 +1,14 @@
+{% extends "base.html" %}
+{% block title %}Anmelden{% endblock %}
+{% block content %}
+<section class="empty login">
+  <h1>Anmelden</h1>
+  <p class="muted">Filmzwilling ist auf diesem Server geschützt. Bitte das Passwort eingeben.</p>
+  <form class="login-form" method="post" action="/login">
+    <input type="hidden" name="next" value="{{ next }}">
+    <label class="search"><span class="visually-hidden">Passwort</span><input type="password" name="password" id="password" placeholder="Passwort" autocomplete="current-password" required autofocus data-pad-default></label>
+    {% if error %}<p class="login-error" role="alert">{{ error }}</p>{% endif %}
+    <button type="submit">Anmelden</button>
+  </form>
+</section>
+{% endblock %}

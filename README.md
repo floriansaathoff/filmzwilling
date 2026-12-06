@@ -308,8 +308,14 @@ Filmdurchschnitt.
 | `filmzwilling check "Titel" [--year J]` | Film in MovieLens? Rang? In der Warteschlange? |
 | `filmzwilling export-ratings DATEI` | Bewertungen als CSV |
 | `filmzwilling demo [--no-serve]` | Demo mit synthetischen Daten |
+| `filmzwilling hash-password` | Passwort-Hash für den Login auf einem Server |
 
 Alle Befehle nehmen `--data-dir`. Standard ist `./data` oder `FILMZWILLING_DATA_DIR`.
+
+## Auf einem eigenen Server
+
+Mit Docker Compose, automatischem HTTPS (Caddy), Passwort-Login und gehärtetem Server: siehe
+[docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
 
 ## Fehlerbehebung
 

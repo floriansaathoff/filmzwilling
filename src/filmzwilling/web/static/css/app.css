@@ -760,6 +760,10 @@ body.pad-mode .ds-entry.pad-focus { outline: 3px solid rgb(var(--abyss-accent));
   .ds-entry-go { display: none; }
 }
 
+/* Login (only in server mode) */
+.login-form { display: grid; gap: 1rem; margin-top: 1.5rem; }
+.login-form input { width: 100%; }
+.login-error { color: #ff8a80; margin: 0; }
 /* --- phones and touch (layout only; controller focus styles above stay untouched) --- */
 .tabs { position: relative; }
 .grid > p { grid-column: 1 / -1; }
