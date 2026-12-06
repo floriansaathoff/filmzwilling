@@ -5,9 +5,10 @@ from __future__ import annotations
 import io
 from pathlib import Path
 from typing import Annotated, Any, Literal
+from urllib.parse import urlencode
 
-from fastapi import Body, FastAPI, HTTPException, Query, Request
-from fastapi.responses import HTMLResponse, JSONResponse, Response
+from fastapi import Body, FastAPI, Form, HTTPException, Query, Request
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel, Field
@@ -17,6 +18,16 @@ from filmzwilling.backup import write_ratings_csv
 from filmzwilling.config import Settings
 from filmzwilling.filters import RecFilter
 from filmzwilling.placeholder import placeholder_svg
+from filmzwilling.security import (
+    SECURITY_HEADERS,
+    SESSION_COOKIE,
+    LoginLimiter,
+    SessionSigner,
+    cross_site,
+    load_secret_key,
+    safe_next,
+    verify_password,
+)
 from filmzwilling.service import FilmService, ServiceError, TMDBUnavailableError
 from filmzwilling.tmdb import TMDBError, poster_url
 
@@ -87,12 +98,55 @@ def _query_dict(request: Request) -> dict[str, Any]:
     return params
 
 
-def create_app(service: FilmService) -> FastAPI:
-    app = FastAPI(title="Filmzwilling", version=__version__, docs_url="/api/docs", redoc_url=None)
+PUBLIC_PATHS = {"/login", "/healthz", "/favicon.ico"}
+UNSAFE_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
+
+
+def create_app(service: FilmService, limiter: LoginLimiter | None = None) -> FastAPI:
+    settings = service.settings
+    auth = settings.auth_enabled
+    # The API docs load scripts from a CDN, which the CSP forbids; on a server they stay off.
+    app = FastAPI(
+        title="Filmzwilling",
+        version=__version__,
+        docs_url=None if auth else "/api/docs",
+        openapi_url=None if auth else "/openapi.json",
+        redoc_url=None,
+    )
     templates = Jinja2Templates(directory=str(HERE / "templates"))
     app.mount("/static", StaticFiles(directory=str(HERE / "static")), name="static")
     app.state.service = service
     repo = service.repo
+    signer = None
+    if auth:
+        signer = SessionSigner(load_secret_key(settings.secret_key, settings.data_dir))
+    limiter = limiter or LoginLimiter()
+
+    def logged_in(request: Request) -> bool:
+        return signer is None or signer.valid(request.cookies.get(SESSION_COOKIE))
+
+    @app.middleware("http")
+    async def _guard(request: Request, call_next: Any) -> Response:
+        path = request.url.path
+        response: Response
+        if request.method in UNSAFE_METHODS and cross_site(
+            request.headers.get("origin"),
+            request.headers.get("sec-fetch-site"),
+            request.headers.get("host"),
+        ):
+            response = JSONResponse({"detail": "Anfrage von fremder Seite abgelehnt"}, 403)
+        elif path in PUBLIC_PATHS or path.startswith("/static/") or logged_in(request):
+            response = await call_next(request)
+        elif path.startswith("/api/"):
+            response = JSONResponse({"detail": "Nicht angemeldet"}, status_code=401)
+        else:
+            target = path + (f"?{request.url.query}" if request.url.query else "")
+            response = RedirectResponse("/login?" + urlencode({"next": target}), status_code=303)
+        for name, value in SECURITY_HEADERS.items():
+            response.headers.setdefault(name, value)
+        if auth:
+            response.headers.setdefault("Cache-Control", "no-store")
+        return response
 
     @app.exception_handler(TMDBUnavailableError)
     async def _offline(_: Request, exc: TMDBUnavailableError) -> JSONResponse:
@@ -110,11 +164,83 @@ def create_app(service: FilmService) -> FastAPI:
         return templates.TemplateResponse(
             request,
             template,
-            {"nav": NAV, "active": active, "footer": FOOTER, "version": __version__, **context},
+            {
+                "nav": NAV,
+                "active": active,
+                "footer": FOOTER,
+                "version": __version__,
+                "auth": auth,
+                **context,
+            },
         )
 
     def not_found(message: str = "Film nicht gefunden") -> HTTPException:
         return HTTPException(status_code=404, detail=message)
+
+    # --- login (server mode) ---------------------------------------------------------------
+    @app.get("/healthz")
+    def healthz() -> dict[str, str]:
+        return {"status": "ok"}
+
+    def login_page(request: Request, target: str, error: str | None, status: int) -> Response:
+        return templates.TemplateResponse(
+            request,
+            "login.html",
+            {
+                "nav": [],
+                "active": "login",
+                "footer": FOOTER,
+                "version": __version__,
+                "auth": False,
+                "next": target,
+                "error": error,
+            },
+            status_code=status,
+        )
+
+    @app.get("/login", response_class=HTMLResponse)
+    def login_form(request: Request, next: str | None = None) -> Response:
+        if not auth or logged_in(request):
+            return RedirectResponse(safe_next(next), status_code=303)
+        return login_page(request, safe_next(next), None, 200)
+
+    @app.post("/login")
+    def login_submit(
+        request: Request,
+        password: Annotated[str, Form(max_length=1024)] = "",
+        next: Annotated[str, Form(max_length=2048)] = "/",
+    ) -> Response:
+        target = safe_next(next)
+        if signer is None or settings.password_hash is None:
+            return RedirectResponse(target, status_code=303)
+        client = request.client.host if request.client else "unknown"
+        if limiter.blocked(client):
+            minutes = max(1, round(limiter.retry_after(client) / 60))
+            message = f"Zu viele Fehlversuche. Bitte in {minutes} Minuten erneut versuchen."
+            response = login_page(request, target, message, 429)
+            response.headers["Retry-After"] = str(limiter.retry_after(client))
+            return response
+        if not verify_password(password, settings.password_hash):
+            limiter.fail(client)
+            return login_page(request, target, "Falsches Passwort.", 401)
+        limiter.reset(client)
+        response = RedirectResponse(target, status_code=303)
+        response.set_cookie(
+            SESSION_COOKIE,
+            signer.issue(),
+            max_age=signer.lifetime,
+            httponly=True,
+            secure=settings.secure_cookies,
+            samesite="lax",
+        )
+        return response
+
+    @app.get("/logout")
+    @app.post("/logout")
+    def logout() -> Response:
+        response = RedirectResponse("/login" if auth else "/", status_code=303)
+        response.delete_cookie(SESSION_COOKIE, httponly=True, samesite="lax")
+        return response
 
     # --- pages ----------------------------------------------------------------------------
     @app.get("/", response_class=HTMLResponse)

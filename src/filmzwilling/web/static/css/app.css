@@ -759,3 +759,8 @@ body.pad-mode .ds-entry.pad-focus { outline: 3px solid rgb(var(--abyss-accent));
   .ds-entry { grid-template-columns: 1fr; padding: 1rem; gap: 0.8rem; }
   .ds-entry-go { display: none; }
 }
+
+/* Login (only in server mode) */
+.login-form { display: grid; gap: 1rem; margin-top: 1.5rem; }
+.login-form input { width: 100%; }
+.login-error { color: #ff8a80; margin: 0; }

@@ -275,3 +275,33 @@ oder „[4K UHD]“ werden vor der Suche entfernt. TMDB-Ergebnisse mit `media_ty
   bewegt. Steuerkreuz ←/→ springt zum nächsten Punkt der Gruppe, ↑/↓ wechselt die Gruppe, A öffnet
   den Film (bewertbar), LT/RT wählt ein Genre, LB/RB die Ansicht. In der Statistik öffnet A an
   einem Diagramm den Prüfmodus, ←/→ geht dann die Werte mit Tooltip durch.
+
+
+## Server-Betrieb (06.12.2026)
+
+- **Caddy statt nginx + certbot.** Caddy holt und erneuert Let's-Encrypt-Zertifikate ohne eigene
+  Cronjobs und leitet HTTP von selbst um. Eine Konfigurationsdatei mit zehn Zeilen.
+- **Login in der App statt Basic Auth im Proxy.** Basic Auth fragt in jedem Browser-Fenster neu
+  und lässt sich am Controller schlecht bedienen. Die Login-Seite hat ein Feld mit Autofokus und
+  `data-pad-default`, das signierte Cookie hält 90 Tage. Ohne Passwort-Hash (lokal) gibt es keinen
+  Login, alle bestehenden Tests laufen unverändert.
+- **PBKDF2 aus der Standardbibliothek** statt bcrypt/argon2: keine neue Abhängigkeit, 600.000
+  Runden nach OWASP-Empfehlung. Trenner `:` statt `$`, weil Docker Compose `$` in `.env`
+  interpoliert.
+- **Sitzungen ohne Server-Speicher:** Token `Ablauf.HMAC`. Der Schlüssel liegt in
+  `data/secret_key` (einmalig erzeugt, 0600) oder in `FILMZWILLING_SECRET_KEY`.
+- **Login-Limit im Speicher** (5 Fehlversuche pro IP in 15 Minuten). Die echte Client-IP kommt
+  über `X-Forwarded-For` von Caddy; uvicorn vertraut dem Header (`FORWARDED_ALLOW_IPS=*`), weil der
+  App-Port nur im internen Docker-Netz erreichbar ist.
+- **CSRF:** `SameSite=Lax` plus Prüfung von `Origin` und `Sec-Fetch-Site` bei POST/PUT/PATCH/
+  DELETE. Kein Token nötig, weil die Oberfläche nur `fetch` mit JSON und ein Login-Formular nutzt.
+- **CSP ohne `unsafe-inline` für Skripte.** Dafür flog das einzige Inline-Attribut
+  (`onsubmit="return false"` in den Einstellungen) raus, `settings.js` verhindert das Absenden
+  jetzt selbst. Styles brauchen weiter `unsafe-inline` (Balken in den Zwillings-Histogrammen).
+  Erlaubt sind YouTube (IFrame-API, nocookie-Player), TMDB-Bilder und Google Fonts. Referrer-Policy
+  `strict-origin-when-cross-origin`, weil YouTube-Einbettungen einen Referrer verlangen. Im Browser
+  gegen die Demo geprüft: alle Seiten ohne CSP-Verletzung.
+- **Container:** Nicht-Root (UID 10001), `read_only` mit tmpfs für `/tmp`, `cap_drop: ALL`,
+  `no-new-privileges`, 4 GB Speichergrenze (Spitze 2,5 GB beim Setup). Daten als Bind-Mount
+  `./data`, damit sie sich per `scp` übertragen lassen.
+- `/api/docs` ist im Servermodus aus: Swagger lädt Skripte von einem CDN, das die CSP verbietet.

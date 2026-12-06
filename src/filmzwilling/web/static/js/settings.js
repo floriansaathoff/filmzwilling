@@ -7,6 +7,8 @@ import { stepNumber } from "./pad.js";
 const form = document.getElementById("settings-form");
 const status = document.getElementById("settings-status");
 const queueInput = document.getElementById("queue-size");
+// Settings save right away; Enter must not submit the form (no inline handler, the CSP forbids it).
+form?.addEventListener("submit", (event) => event.preventDefault());
 
 function chip(name, value, label, checked, logo) {
   return el("label", { class: "chip-toggle" },
