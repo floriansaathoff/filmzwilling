@@ -1,0 +1,35 @@
+# Alternative to PM2 with a tighter sandbox (docs/DEPLOYMENT.md).
+#   sudo cp deploy/systemd/filmzwilling.service /etc/systemd/system/
+#   sudo systemctl daemon-reload && sudo systemctl enable --now filmzwilling
+[Unit]
+Description=Filmzwilling
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=filmzwilling
+Group=filmzwilling
+WorkingDirectory=/var/www/apps/filmzwilling
+Environment=FILMZWILLING_SECURE_COOKIES=1 PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
+ExecStart=/var/www/apps/filmzwilling/.venv/bin/filmzwilling serve --host 127.0.0.1 --port 3001
+Restart=on-failure
+RestartSec=5
+MemoryMax=4G
+
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/var/www/apps/filmzwilling/data
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictSUIDSGID=yes
+LockPersonality=yes
+CapabilityBoundingSet=
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target
