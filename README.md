@@ -314,7 +314,7 @@ Alle Befehle nehmen `--data-dir`. Standard ist `./data` oder `FILMZWILLING_DATA_
 
 ## Auf einem eigenen Server
 
-Mit Docker Compose, automatischem HTTPS (Caddy), Passwort-Login und gehärtetem Server: siehe
+Mit Docker Compose hinter nginx (oder Caddy), HTTPS, Passwort-Login und gehärtetem Server: siehe
 [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
 
 ## Fehlerbehebung

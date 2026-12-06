@@ -29,15 +29,28 @@ APT::Periodic::AutocleanInterval "7";
 CONF
 systemctl enable --now unattended-upgrades
 
-echo "==> Firewall: nur SSH (${SSH_PORT}), 80 und 443"
-ufw --force reset >/dev/null
-ufw default deny incoming
-ufw default allow outgoing
+echo "==> Firewall: SSH (${SSH_PORT}), 80 und 443 erlauben"
+# Existing rules stay untouched. Note: ports published by Docker bypass ufw anyway.
 ufw limit "${SSH_PORT}/tcp" comment "SSH"
-ufw allow 80/tcp comment "HTTP (Umleitung, Zertifikat)"
+ufw allow 80/tcp comment "HTTP"
 ufw allow 443/tcp comment "HTTPS"
 ufw allow 443/udp comment "HTTP/3"
-ufw --force enable
+if ufw status | grep -q "Status: active"; then
+  echo "ufw war schon aktiv, nur die drei Regeln oben ergänzt."
+else
+  echo "ufw ist noch aus. Diese Dienste lauschen gerade auf dem Server:"
+  ss -tulpn | awk 'NR == 1 || $5 !~ /^(127\.|\[::1\])/'
+  echo "Wird ufw eingeschaltet, sind von außen nur noch SSH, 80 und 443 erreichbar"
+  echo "(plus Ports, die Docker selbst veröffentlicht)."
+  read -r -p "ufw jetzt einschalten? [j/N] " answer
+  if [[ "$answer" =~ ^[jJyY]$ ]]; then
+    ufw default deny incoming
+    ufw default allow outgoing
+    ufw --force enable
+  else
+    echo "ufw bleibt aus. Regeln sind angelegt, einschalten später mit: sudo ufw enable"
+  fi
+fi
 
 echo "==> fail2ban für SSH"
 cat > /etc/fail2ban/jail.d/filmzwilling-sshd.local <<CONF

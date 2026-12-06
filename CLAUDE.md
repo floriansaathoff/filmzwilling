@@ -33,7 +33,7 @@ src/filmzwilling/
 tests/              pytest; fixtures/ (Mini-MovieLens, Exporte, TMDB-JSON); js/ für node --test
 docs/               ENTSCHEIDUNGEN.md (Entscheidungen mit Begründung), BERICHT.md (Stand),
                     DEPLOYMENT.md (Server)
-Dockerfile, docker-compose.yml, deploy/   Server: App hinter Caddy (HTTPS), harden.sh
+Dockerfile, docker-compose.yml, deploy/   Server: App auf 127.0.0.1:8010 hinter nginx (deploy/nginx/), Caddy als Profil, harden.sh
 ```
 
 Datenfluss: `setup` schreibt `data/processed/` und trägt alle MovieLens-Filme in die Tabelle
