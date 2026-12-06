@@ -305,3 +305,19 @@ oder „[4K UHD]“ werden vor der Suche entfernt. TMDB-Ergebnisse mit `media_ty
   `no-new-privileges`, 4 GB Speichergrenze (Spitze 2,5 GB beim Setup). Daten als Bind-Mount
   `./data`, damit sie sich per `scp` übertragen lassen.
 - `/api/docs` ist im Servermodus aus: Swagger lädt Skripte von einem CDN, das die CSP verbietet.
+## Handy-Layout
+
+- Kein eigenes Mobil-Template: dieselben Seiten, nur CSS ab 640 px Breite und `pointer: coarse`
+  für Touch-Ziele ab 44 px. So bleibt die Controller-Navigation (räumlich über die Rechtecke)
+  auf allen Größen dieselbe.
+- Die Seiten-Tabs bleiben eine waagerecht wischbare Leiste (sechs Ziele passen in keine
+  Tab-Leiste unten). Der aktive Tab wird beim Laden in die Mitte gescrollt, ein Verlauf am Rand
+  zeigt, dass es weitergeht.
+- Filmkarte als Bottom-Sheet mit fast deckendem Hintergrund, Filter mit am unteren Rand
+  klebenden Knöpfen „Zurücksetzen“/„Fertig“, „Meine Bewertungen“ als Karten statt Tabelle.
+- Diagramme der Statistik nutzen auf dem Handy eine schmalere viewBox (380 statt 560), damit die
+  Beschriftung nicht auf 7 px schrumpft.
+- Notenknöpfe brechen auf dem Handy in zwei Reihen um. Steuerkreuz ←/→ folgt dort der
+  Zahlenreihenfolge (5 → 6 springt in die zweite Reihe), sonst landete der Fokus außerhalb.
+- Geprüft mit `tests/e2e/phone_layout.mjs` (390 × 844, Touch): kein seitliches Scrollen auf
+  allen Seiten, Bottom-Sheet, Filterknöpfe sichtbar, Controller auf dem Handy-Layout.

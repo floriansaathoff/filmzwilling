@@ -175,6 +175,10 @@ let height = 0;
 let dpr = 1;
 
 function resize() {
+  if (view === "stats" && narrowCharts() !== chartsNarrow) {
+    chartsNarrow = narrowCharts();
+    renderStats();
+  }
   dpr = Math.min(2, window.devicePixelRatio || 1);
   width = innerWidth;
   height = innerHeight;
@@ -557,7 +561,11 @@ function s(tag, attrs = {}, ...children) {
   return node;
 }
 
-function frameChart({ w = 560, h = 250, l = 46, r = 14, t = 14, b = 34 } = {}) {
+// Narrow viewBox on phones so that chart text stays readable when the SVG is scaled down.
+const narrowCharts = () => innerWidth < 640;
+let chartsNarrow = narrowCharts();
+
+function frameChart({ w = narrowCharts() ? 380 : 560, h = 250, l = 46, r = 14, t = 14, b = 34 } = {}) {
   return { w, h, l, r, t, b, iw: w - l - r, ih: h - t - b };
 }
 

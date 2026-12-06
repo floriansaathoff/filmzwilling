@@ -109,6 +109,17 @@ function move(dir) {
     }
     return;
   }
+  // Score buttons 0 to 10 wrap into two rows on phones: left/right follow the number order.
+  const scale = (dir === "left" || dir === "right") && current.closest(".score-buttons, .sheet-rate");
+  if (scale) {
+    const row = focusables(scale);
+    const next = row[row.indexOf(current) + (dir === "right" ? 1 : -1)];
+    if (next) {
+      focusNode(next);
+      play("move");
+      return;
+    }
+  }
   const others = items.filter((n) => n !== current);
   const index = pickNeighbor(rectOf(current), others.map(rectOf), dir);
   if (index >= 0) {
