@@ -7,14 +7,14 @@ ohne Passwort-Hash gibt es keinen Login.
 ## Aufbau
 
 ```
-Internet ──443/80──> nginx (TLS von certbot, HSTS) ──127.0.0.1:3002──> filmzwilling serve
+Internet ──443/80──> nginx (TLS von certbot, HSTS) ──127.0.0.1:3004──> filmzwilling serve
                                                                        (PM2, Nutzer filmzwilling)
 ```
 
 - **Ort:** `/var/www/apps/filmzwilling`, wie die anderen Apps. Code und `.env` gehören root, die
   App darf nur `data/` beschreiben.
 - **Prozess:** PM2 startet die App als eigenen Nutzer `filmzwilling` ohne Login-Shell, nicht als
-  root. Sie lauscht nur auf `127.0.0.1:3002`, von außen ist nur nginx erreichbar.
+  root. Sie lauscht nur auf `127.0.0.1:3004`, von außen ist nur nginx erreichbar.
 - **nginx** beendet TLS, leitet HTTP auf HTTPS um und begrenzt Anfragen auf 10 MB
   (`deploy/nginx/filmzwilling.conf`).
 - **Secrets** (TMDB-Token, Passwort-Hash) stehen nur in `.env` auf dem Server, nie im Repository.
@@ -44,7 +44,7 @@ alle Geräte ab.
   Platz.
 - nginx, certbot (`python3-certbot-nginx`) und PM2 laufen schon.
 - `filmzwilling.llotan.de` zeigt per DNS auf den Server.
-- Port 3002 ist frei (`sudo ss -tlnp | grep 3002` gibt nichts aus). Sonst unten in PM2 und nginx
+- Port 3004 ist frei (`sudo ss -tlnp | grep 3004` gibt nichts aus). Sonst unten in PM2 und nginx
   einen anderen Port eintragen.
 
 ## 1. Code und Python-Umgebung
@@ -107,7 +107,7 @@ README, „Fehlerbehebung“.
 cd /var/www/apps/filmzwilling
 sudo pm2 start deploy/pm2/ecosystem.config.cjs
 sudo pm2 save
-curl -s http://127.0.0.1:3002/healthz     # {"status":"ok"}
+curl -s http://127.0.0.1:3004/healthz     # {"status":"ok"}
 sudo pm2 logs filmzwilling --lines 20
 ```
 

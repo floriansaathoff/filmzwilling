@@ -33,7 +33,7 @@ src/filmzwilling/
 tests/              pytest; fixtures/ (Mini-MovieLens, Exporte, TMDB-JSON); js/ für node --test
 docs/               ENTSCHEIDUNGEN.md (Entscheidungen mit Begründung), BERICHT.md (Stand),
                     DEPLOYMENT.md (Server)
-Dockerfile, docker-compose.yml, deploy/   Server: PM2 (deploy/pm2/) oder systemd, App auf 127.0.0.1:3002 hinter nginx
+Dockerfile, docker-compose.yml, deploy/   Server: PM2 (deploy/pm2/) oder systemd, App auf 127.0.0.1:3004 hinter nginx
                     (deploy/nginx/); Docker/Caddy als Alternative; harden.sh
 ```
 

@@ -9,7 +9,7 @@ module.exports = {
       name: "filmzwilling",
       cwd: APP_DIR, // .env and ./data are read from here
       script: `${APP_DIR}/.venv/bin/filmzwilling`,
-      args: "serve --host 127.0.0.1 --port 3002",
+      args: "serve --host 127.0.0.1 --port 3004",
       interpreter: "none",
       uid: "filmzwilling",
       gid: "filmzwilling",

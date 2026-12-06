@@ -11,7 +11,7 @@ User=filmzwilling
 Group=filmzwilling
 WorkingDirectory=/var/www/apps/filmzwilling
 Environment=FILMZWILLING_SECURE_COOKIES=1 PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
-ExecStart=/var/www/apps/filmzwilling/.venv/bin/filmzwilling serve --host 127.0.0.1 --port 3002
+ExecStart=/var/www/apps/filmzwilling/.venv/bin/filmzwilling serve --host 127.0.0.1 --port 3004
 Restart=on-failure
 RestartSec=5
 MemoryMax=4G
