@@ -328,3 +328,11 @@ oder „[4K UHD]“ werden vor der Suche entfernt. TMDB-Ergebnisse mit `media_ty
   könnte ein Client das Login-Limit mit einer erfundenen IP umgehen. `harden.sh` setzt die Firewall
   nicht mehr zurück und fragt vor dem Einschalten von ufw, damit die anderen Dienste erreichbar
   bleiben.
+- **PM2 ohne Docker (06.12.2026).** Florians Server betreibt seine Apps mit PM2 (als root) unter
+  `/var/www/apps/<name>`, ohne Docker. Filmzwilling läuft dort in einem venv,
+  `deploy/pm2/ecosystem.config.cjs` startet es aber über `uid`/`gid` als Nutzer `filmzwilling`,
+  damit ein Fehler in der App keine root-Rechte hat. Code und `.env` gehören root, die App schreibt
+  nur in `data/`. Port 3001 (3000 ist belegt), nur `127.0.0.1`; uvicorn vertraut `X-Forwarded-For`
+  ohnehin nur von `127.0.0.1`. Endung `.cjs`, weil `package.json` `"type": "module"` setzt und PM2
+  die Datei per `require` lädt. `deploy/systemd/` ist die Alternative mit engerer Sandbox. Docker
+  bleibt als Anhang in der Anleitung.

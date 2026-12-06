@@ -1,25 +1,22 @@
 # Filmzwilling auf einem eigenen Server
 
-Diese Anleitung bringt Filmzwilling auf einen Linux-Server, erreichbar über eine eigene Domain mit
-HTTPS und Passwort. Lokal (`filmzwilling serve`) ändert sich nichts: ohne Passwort-Hash gibt es
-keinen Login.
+Diese Anleitung bringt Filmzwilling auf einen Linux-Server, erreichbar unter
+`https://filmzwilling.llotan.de` mit Passwort. Lokal (`filmzwilling serve`) ändert sich nichts:
+ohne Passwort-Hash gibt es keinen Login.
 
 ## Aufbau
 
 ```
-Internet ──443/80──> nginx auf dem Server (TLS von certbot, HSTS) ──127.0.0.1:8010──> App-Container
-                                                                                     └─ ./data
+Internet ──443/80──> nginx (TLS von certbot, HSTS) ──127.0.0.1:3001──> filmzwilling serve
+                                                                       (PM2, Nutzer filmzwilling)
 ```
 
-- **nginx** (schon auf dem Server, wie für die anderen Container) beendet TLS, leitet HTTP auf
-  HTTPS um und begrenzt Anfragen auf 10 MB. Die Site-Datei liegt in `deploy/nginx/`.
-- **App** läuft als eigener Nutzer (UID 10001) ohne Root-Rechte, mit schreibgeschütztem
-  Dateisystem, ohne Linux-Capabilities und mit 4 GB Speichergrenze. Ihr Port hängt nur an
-  `127.0.0.1`, ist also von außen nicht erreichbar. Ein anderer Port als 8010:
-  `FILMZWILLING_PORT=…` in `.env` und in der nginx-Datei anpassen.
-- **Ohne vorhandenes nginx** startet `docker compose --profile caddy up -d` zusätzlich Caddy auf
-  80/443, das sich das Zertifikat selbst holt (Domain in `FILMZWILLING_DOMAIN`).
-- **Daten** (MovieLens, SQLite, Backups) liegen in `./data` auf dem Server, nie im Image.
+- **Ort:** `/var/www/apps/filmzwilling`, wie die anderen Apps. Code und `.env` gehören root, die
+  App darf nur `data/` beschreiben.
+- **Prozess:** PM2 startet die App als eigenen Nutzer `filmzwilling` ohne Login-Shell, nicht als
+  root. Sie lauscht nur auf `127.0.0.1:3001`, von außen ist nur nginx erreichbar.
+- **nginx** beendet TLS, leitet HTTP auf HTTPS um und begrenzt Anfragen auf 10 MB
+  (`deploy/nginx/filmzwilling.conf`).
 - **Secrets** (TMDB-Token, Passwort-Hash) stehen nur in `.env` auf dem Server, nie im Repository.
 
 ## Was abgesichert ist
@@ -32,174 +29,169 @@ Internet ──443/80──> nginx auf dem Server (TLS von certbot, HSTS) ──
 | CSRF | ändernde Anfragen von fremden Seiten (Origin, `Sec-Fetch-Site`) werden mit 403 abgelehnt |
 | Header | Content-Security-Policy, `X-Frame-Options: DENY`, `nosniff`, Referrer- und Permissions-Policy, kein `Server`-Header |
 | API-Doku | `/api/docs` und `/openapi.json` sind im Servermodus aus |
-| Container | Nicht-Root, `read_only`, `cap_drop: ALL`, `no-new-privileges`, Speicher- und Prozessgrenze |
-| Netz | App-Port nur auf `127.0.0.1`, nginx setzt `X-Forwarded-For` neu statt anzuhängen |
-| Server | Firewall (SSH, 80, 443), SSH nur mit Schlüssel, fail2ban, automatische Sicherheitsupdates (`deploy/harden.sh`) |
+| Prozess | eigener Nutzer ohne Shell, Code schreibgeschützt, `.env` nur für root und die App lesbar |
+| Netz | App nur auf `127.0.0.1`, nginx setzt `X-Forwarded-For` neu statt anzuhängen |
+| Server | ufw (22, 80, 443), optional `deploy/harden.sh` für SSH nur mit Schlüssel, fail2ban, automatische Updates |
 
-Offen gelassen, bewusst: Es gibt nur ein Passwort und keine Nutzerverwaltung, weil die App für eine
-Person gedacht ist. Ein neuer `FILMZWILLING_SECRET_KEY` (oder das Löschen von `data/secret_key`)
-meldet alle Geräte ab.
+Bewusst offen: Es gibt nur ein Passwort und keine Nutzerverwaltung, weil die App für eine Person
+gedacht ist. Ein neuer `FILMZWILLING_SECRET_KEY` (oder das Löschen von `data/secret_key`) meldet
+alle Geräte ab.
 
 ## Voraussetzungen
 
-- Linux-Server mit Debian 12 oder Ubuntu 24.04, **mindestens 4 GB RAM** (die Aufbereitung von
-  MovieLens braucht in der Spitze 2,5 GB) und etwa 2 GB freiem Platz.
-- Die Subdomain `filmzwilling.llotan.de` zeigt per A-Eintrag (und AAAA, falls IPv6) auf den
-  Server.
-- nginx und certbot (`sudo apt install certbot python3-certbot-nginx`) auf dem Server.
-- SSH-Zugang mit Schlüssel für einen Nutzer mit `sudo`.
+- Debian 12 oder Ubuntu 24.04 mit Python 3.11 oder neuer (`python3 --version`), **mindestens
+  4 GB RAM** (die Aufbereitung von MovieLens braucht in der Spitze 2,5 GB) und etwa 2 GB freiem
+  Platz.
+- nginx, certbot (`python3-certbot-nginx`) und PM2 laufen schon.
+- `filmzwilling.llotan.de` zeigt per DNS auf den Server.
+- Port 3001 ist frei (`sudo ss -tlnp | grep 3001` gibt nichts aus). Sonst unten in PM2 und nginx
+  einen anderen Port eintragen.
 
-## 1. Server härten
-
-Als Nutzer mit sudo-Rechten (nicht als root einloggen), im geklonten Repository:
-
-```bash
-sudo bash deploy/harden.sh
-```
-
-Das Skript installiert Updates, `ufw`, `fail2ban` und `unattended-upgrades` und erlaubt SSH, 80 und
-443. Bestehende Firewall-Regeln bleiben. Ist ufw noch aus, zeigt es die Dienste, die gerade
-lauschen, und fragt, bevor es ufw einschaltet (danach sind von außen nur noch SSH, 80 und 443
-offen). Außerdem schaltet es die SSH-Passwortanmeldung und den Root-Login ab. Letzteres nur, wenn für den
-aufrufenden Nutzer ein Schlüssel in `~/.ssh/authorized_keys` liegt; sonst bricht es den Schritt mit
-einem Hinweis ab, damit niemand ausgesperrt wird. Läuft SSH auf einem anderen Port:
-`sudo SSH_PORT=2222 bash deploy/harden.sh`.
-
-Vor dem Ausloggen in einem zweiten Terminal prüfen, dass die SSH-Anmeldung noch klappt.
-
-Hinweis zu Docker und ufw: Von Docker veröffentlichte Ports umgehen ufw. Deshalb bindet
-`docker-compose.yml` die App nur an `127.0.0.1`. Bei den anderen Containern lohnt sich ein Blick
-auf `docker ps`: Steht dort `0.0.0.0:PORT->…`, ist der Port trotz ufw aus dem Internet erreichbar.
-
-## 2. Docker installieren
-
-Docker Engine und das Compose-Plugin aus dem offiziellen Docker-Repository installieren:
-<https://docs.docker.com/engine/install/debian/> bzw.
-<https://docs.docker.com/engine/install/ubuntu/>. Danach `docker compose version` prüfen.
-
-## 3. Projekt und Secrets
+## 1. Code und Python-Umgebung
 
 ```bash
-git clone https://github.com/floriansaathoff/filmzwilling.git ~/filmzwilling
-cd ~/filmzwilling
-cp .env.example .env
-chmod 600 .env
+sudo apt install -y python3-venv git
+sudo useradd --system --home-dir /var/www/apps/filmzwilling --shell /usr/sbin/nologin filmzwilling
+sudo git clone https://github.com/floriansaathoff/filmzwilling.git /var/www/apps/filmzwilling
+cd /var/www/apps/filmzwilling
+sudo python3 -m venv .venv
+sudo .venv/bin/pip install --upgrade pip
+sudo .venv/bin/pip install .
+sudo mkdir -p data
+sudo chown filmzwilling:filmzwilling data
+sudo chmod 750 data
 ```
 
-In `.env` eintragen:
+## 2. Secrets
+
+```bash
+sudo cp .env.example .env
+sudo chown root:filmzwilling .env
+sudo chmod 640 .env
+sudo .venv/bin/filmzwilling hash-password
+```
+
+Das Passwort braucht mindestens 12 Zeichen und wird nirgends gespeichert. Dann mit
+`sudo nano .env` eintragen:
 
 ```
 TMDB_READ_TOKEN=…
-FILMZWILLING_PASSWORD_HASH=…
+FILMZWILLING_PASSWORD_HASH=pbkdf2_sha256:600000:…
 ```
 
-Den Passwort-Hash erzeugt die App selbst (mindestens 12 Zeichen, das Passwort wird nirgends
-gespeichert):
+## 3. Daten vom eigenen Rechner übertragen
 
-```bash
-docker compose build
-docker compose run --rm --no-deps app filmzwilling hash-password
-```
-
-Die ausgegebene Zeile (`pbkdf2_sha256:600000:…`) als `FILMZWILLING_PASSWORD_HASH` eintragen.
-
-## 4. Daten übertragen
-
-**Empfohlen: vom eigenen Rechner kopieren.** Dort liegen schon die aufbereiteten MovieLens-Daten
-und alle Bewertungen. Vorher die lokale App beenden, dann unter Windows in PowerShell im
-Projektordner:
+Dort liegen die aufbereiteten MovieLens-Daten und alle Bewertungen. Die lokale App vorher beenden,
+dann in PowerShell im Projektordner (`SERVER` durch den eigenen SSH-Zugang ersetzen):
 
 ```powershell
-ssh nutzer@filmzwilling.llotan.de "mkdir -p ~/filmzwilling/data"
-scp -r data/processed data/filmzwilling.sqlite nutzer@filmzwilling.llotan.de:~/filmzwilling/data/
+ssh SERVER mkdir -p /tmp/filmzwilling-data
+scp -r data/processed data/filmzwilling.sqlite SERVER:/tmp/filmzwilling-data/
 ```
 
-Auf dem Server dem Container-Nutzer die Daten geben:
+Auf dem Server:
 
 ```bash
-sudo chown -R 10001:10001 ~/filmzwilling/data
+sudo mv /tmp/filmzwilling-data/* /var/www/apps/filmzwilling/data/
+sudo rmdir /tmp/filmzwilling-data
+sudo chown -R filmzwilling:filmzwilling /var/www/apps/filmzwilling/data
 ```
 
-**Alternativ auf dem Server neu aufbereiten.** Dann fehlen die bisherigen Bewertungen, denn die
-stehen in `data/filmzwilling.sqlite` auf dem eigenen Rechner.
+Alternativ auf dem Server neu aufbereiten (dann fehlen die bisherigen Bewertungen):
+`sudo -u filmzwilling .venv/bin/filmzwilling setup`. Scheitert der Download am Zertifikat, siehe
+README, „Fehlerbehebung“.
+
+## 4. Mit PM2 starten
 
 ```bash
-mkdir -p data && sudo chown 10001:10001 data
-docker compose run --rm --no-deps app filmzwilling setup
+cd /var/www/apps/filmzwilling
+sudo pm2 start deploy/pm2/ecosystem.config.cjs
+sudo pm2 save
+curl -s http://127.0.0.1:3001/healthz     # {"status":"ok"}
+sudo pm2 logs filmzwilling --lines 20
 ```
 
-Scheitert der Download am Zertifikat (siehe README, „Fehlerbehebung“), das ZIP nach `data/` legen
-und `filmzwilling setup --zip /data/ml-32m.zip` aufrufen.
+`pm2 save` sorgt dafür, dass die App nach einem Neustart des Servers wieder läuft (wie bei den
+anderen Apps über `pm2 startup`).
 
-## 5. Starten
+**Alternative systemd** (engere Sandbox, unabhängig von PM2), statt `pm2 start`:
 
 ```bash
-docker compose up -d --build
-docker compose ps                      # app sollte "healthy" sein
-curl -s http://127.0.0.1:8010/healthz  # {"status":"ok"}
+sudo cp deploy/systemd/filmzwilling.service /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now filmzwilling
 ```
 
-## 6. nginx und Zertifikat
+Nur einen der beiden Wege nutzen, sonst ist der Port doppelt belegt.
+
+## 5. nginx und Zertifikat
 
 ```bash
 sudo cp deploy/nginx/filmzwilling.conf /etc/nginx/sites-available/filmzwilling
-sudo ln -s /etc/nginx/sites-available/filmzwilling /etc/nginx/sites-enabled/
+sudo ln -s /etc/nginx/sites-available/filmzwilling /etc/nginx/sites-enabled/filmzwilling
 sudo nginx -t && sudo systemctl reload nginx
 sudo certbot --nginx -d filmzwilling.llotan.de --redirect
 ```
 
-certbot trägt das Zertifikat und die Umleitung auf HTTPS in die Datei ein und erneuert es von
-selbst. Liegen die anderen Sites in `/etc/nginx/conf.d/`, die Datei dorthin als
-`filmzwilling.conf` kopieren (ohne Link).
+Dann `https://filmzwilling.llotan.de` öffnen und anmelden. Auf einem Gerät reicht das einmal für
+90 Tage. Abmelden über den Link „Abmelden“ unten auf jeder Seite.
 
-Dann `https://filmzwilling.llotan.de` öffnen und anmelden. Auf einem Gerät reicht das einmal für 90 Tage.
-Abmelden über den Link „Abmelden“ unten auf jeder Seite.
+## 6. Server-Härtung (optional)
+
+ufw lässt schon nur 22, 80 und 443 durch. `sudo bash deploy/harden.sh` ergänzt fail2ban,
+automatische Sicherheitsupdates und SSH nur mit Schlüssel ohne Root-Login. Bestehende
+Firewall-Regeln bleiben. Wer sich bisher als root per SSH anmeldet, legt vorher einen sudo-Nutzer
+mit Schlüssel an und ruft das Skript als dieser auf; ohne hinterlegten Schlüssel überspringt es den
+SSH-Schritt. Danach in einem zweiten Terminal prüfen, dass die Anmeldung noch klappt.
 
 ## Betrieb
 
-**Updates der App:**
+**Update der App:**
 
 ```bash
-cd ~/filmzwilling && git pull && docker compose up -d --build
+cd /var/www/apps/filmzwilling
+sudo git pull
+sudo .venv/bin/pip install .
+sudo pm2 restart filmzwilling          # bzw. sudo systemctl restart filmzwilling
 ```
 
-**Updates des Basis-Images** (Python) etwa monatlich:
+**Befehle der App** laufen als Nutzer `filmzwilling` im App-Ordner:
 
 ```bash
-docker compose build --pull && docker compose up -d
-docker image prune -f
+cd /var/www/apps/filmzwilling
+sudo -u filmzwilling .venv/bin/filmzwilling tmdb-sync
+sudo -u filmzwilling .venv/bin/filmzwilling import netflix data/imports/NetflixViewingHistory.csv
 ```
 
-**Befehle der App** laufen im Container, Dateien unter `./data` heißen dort `/data/…`:
+Importdateien vorher nach `data/imports/` kopieren und mit
+`sudo chown -R filmzwilling:filmzwilling data/imports` übergeben.
 
-```bash
-docker compose exec app filmzwilling tmdb-sync
-docker compose exec app filmzwilling import netflix /data/imports/NetflixViewingHistory.csv
-docker compose exec app filmzwilling export-ratings /data/backups/bewertungen.csv
-```
+**Backups.** Bei jedem Start legt die App `data/backups/ratings-DATUM.csv` an. Zusätzlich
+`data/filmzwilling.sqlite` regelmäßig vom Server holen: auf dem Server mit `sudo cp` nach `/tmp`
+kopieren, dann vom eigenen Rechner aus per `scp`.
 
-Importdateien vorher mit `scp` nach `~/filmzwilling/data/imports/` kopieren und
-`sudo chown -R 10001:10001 data/imports` ausführen.
-
-**Backups.** Bei jedem Start legt die App `data/backups/ratings-DATUM.csv` an. Zusätzlich sollte
-`data/filmzwilling.sqlite` regelmäßig vom Server weg kopiert werden, zum Beispiel per Cronjob
-oder vom eigenen Rechner aus:
-
-```powershell
-scp nutzer@filmzwilling.llotan.de:~/filmzwilling/data/filmzwilling.sqlite backup/
-```
-
-**Passwort ändern:** neuen Hash erzeugen, in `.env` eintragen, `docker compose up -d`.
-**Alle Geräte abmelden:** `data/secret_key` löschen und `docker compose restart app`.
-
+**Passwort ändern:** neuen Hash erzeugen, in `.env` eintragen, App neu starten.
+**Alle Geräte abmelden:** `data/secret_key` löschen und App neu starten.
 
 ## Fehlersuche
 
-- *Kein Zertifikat:* DNS-Eintrag prüfen (`dig +short filmzwilling.llotan.de`), Ports 80 und 443
-  müssen von außen erreichbar sein (auch in der Firewall des Hosters), `sudo nginx -t`.
-- *502 Bad Gateway:* Läuft der Container (`docker compose ps`)? Stimmt der Port in der
-  nginx-Datei mit `FILMZWILLING_PORT` überein?
-- *App nicht „healthy“:* `docker compose logs app`. Fehlt `data/processed`, startet die App ohne
-  Empfehlungen und meldet das.
-- *„Permission denied“ unter `/data`:* `sudo chown -R 10001:10001 data`.
-- *„Zu viele Fehlversuche“:* 15 Minuten warten oder `docker compose restart app`.
+- *502 Bad Gateway:* `sudo pm2 status`, `sudo pm2 logs filmzwilling`. Stimmt der Port in der
+  nginx-Datei?
+- *Kein Zertifikat:* `dig +short filmzwilling.llotan.de` muss die Server-IP zeigen, Port 80 muss
+  offen sein.
+- *„Permission denied“ unter `data/`:* `sudo chown -R filmzwilling:filmzwilling data`.
+- *App wird ständig neu gestartet:* `free -h` und `sudo pm2 logs`; PM2 startet sie ab 4 GB
+  Speicher neu.
+- *„Zu viele Fehlversuche“:* 15 Minuten warten oder die App neu starten.
+
+## Anhang: mit Docker
+
+Für Server mit Docker liegen `Dockerfile` und `docker-compose.yml` bei. Die App lauscht dann auf
+`127.0.0.1:${FILMZWILLING_PORT:-8010}` (Port in der nginx-Datei anpassen), die Daten liegen in
+`./data` (Besitzer UID 10001). Ohne vorhandenes nginx startet `docker compose --profile caddy up -d`
+zusätzlich Caddy, das sich das Zertifikat für `FILMZWILLING_DOMAIN` selbst holt.
+
+```bash
+docker compose run --rm --no-deps app filmzwilling hash-password
+docker compose up -d --build
+```
