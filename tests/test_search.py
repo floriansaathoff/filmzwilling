@@ -111,3 +111,32 @@ def test_search_api(service: FilmService, florian_ratings: dict[int, int]) -> No
     assert client.put(f"/api/ratings/{target['film_id']}", json={"score": 9}).status_code == 200
     again = client.get("/api/search", params={"q": target["title"]}).json()
     assert next(i for i in again["items"] if i["film_id"] == target["film_id"])["own_score"] == 9
+
+
+def test_search_gives_up_on_tmdb_quickly(
+    tmp_path, synthetic_data: ProcessedData, monkeypatch
+) -> None:
+    """A broken TMDB must not hold the search for minutes: two tries, then local results."""
+    import httpx
+
+    from filmzwilling import tmdb
+    from filmzwilling.config import Settings
+
+    calls: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append(request.url.path)
+        return httpx.Response(503)
+
+    async def no_sleep(_: float) -> None:
+        return None
+
+    monkeypatch.setattr(tmdb.asyncio, "sleep", no_sleep)
+    settings = Settings(data_dir=tmp_path / "data-broken", offline=False, tmdb_token=None)
+    svc = FilmService(settings, data=synthetic_data, transport=httpx.MockTransport(handler))
+    svc.sync_movielens_films()
+    title = str(synthetic_data.movies["title"].iloc[0])[:6]
+    result = asyncio.run(svc.search(title))
+    assert result["items"]
+    assert calls.count("/3/search/movie") == 2
+    svc.wait_for_background(timeout=30)
