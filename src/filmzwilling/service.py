@@ -51,7 +51,13 @@ from filmzwilling.movielens import (
 )
 from filmzwilling.providers import default_provider_ids
 from filmzwilling.rating_queue import Progress, QueueEntry, build_queue, queue_progress
-from filmzwilling.recommender import format_reason, predict_all, recommend, user_arrays
+from filmzwilling.recommender import (
+    Predictions,
+    format_reason,
+    predict_all,
+    recommend,
+    user_arrays,
+)
 from filmzwilling.repository import (
     Film,
     MovieLensFilm,
@@ -69,7 +75,7 @@ from filmzwilling.scale import (
     from_ml_array,
     validate_note,
 )
-from filmzwilling.similarity import TwinResult, compute_similarities
+from filmzwilling.similarity import compute_similarities
 from filmzwilling.tmdb import (
     MovieDetails,
     Provider,
@@ -82,6 +88,10 @@ from filmzwilling.tmdb import (
 )
 
 log = logging.getLogger(__name__)
+
+# Searches someone waits for: one retry and a short timeout, then local results only.
+INTERACTIVE_RETRIES = 2
+INTERACTIVE_TIMEOUT = 5.0
 
 NO_DATA_MESSAGE = "MovieLens-Daten fehlen. Bitte zuerst 'filmzwilling setup' ausführen."
 OFFLINE_MESSAGE = "TMDB ist nicht verfügbar (Offline- oder Demo-Modus)."
@@ -175,8 +185,8 @@ class FilmService:
         self.last_error: str | None = None
         self._action_lock = threading.RLock()
         self._done_client_ids: OrderedDict[str, None] = OrderedDict()
-        # Twins and own mean of the last computation, for predictions of single films (search).
-        self._model: tuple[str | None, TwinResult, float] | None = None
+        # Predictions for every MovieLens film from the last computation (search looks them up).
+        self._model: tuple[str | None, Predictions] | None = None
         self._model_lock = threading.Lock()
 
     # --- infrastructure -------------------------------------------------------------------
@@ -200,18 +210,25 @@ class FilmService:
     def online(self) -> bool:
         return not self.settings.offline
 
-    def tmdb(self) -> TMDBClient | None:
+    def tmdb(self, *, interactive: bool = False) -> TMDBClient | None:
+        """TMDB client; `interactive` fails fast (someone waits for the answer, e.g. the search)."""
         if self.settings.offline:
             return None
+        extra: dict[str, Any] = (
+            {"max_retries": INTERACTIVE_RETRIES, "timeout": INTERACTIVE_TIMEOUT}
+            if interactive
+            else {}
+        )
         return TMDBClient(
             self.settings.tmdb_token,
             base_url=self.settings.tmdb_base_url,
             cache=self.repo,
             transport=self._transport,
+            **extra,
         )
 
-    def _client(self) -> TMDBClient:
-        client = self.tmdb()
+    def _client(self, *, interactive: bool = False) -> TMDBClient:
+        client = self.tmdb(interactive=interactive)
         if client is None:
             raise TMDBUnavailableError(OFFLINE_MESSAGE)
         return client
@@ -392,7 +409,8 @@ class FilmService:
             self.repo.save_recommendations(stored, meta)
             self.repo.save_twins(self._twin_rows(data, ratings, result.twins, ml_map))
             self._items_cache = None
-            self._model = (str(meta["computed_at"]), result.twins, result.user_mean)
+            if result.predictions is not None:
+                self._model = (str(meta["computed_at"]), result.predictions)
         if self.online and stored:
             self._run_in_background(
                 "availability", lambda: asyncio.run(self.refresh_availability(force=False))
@@ -851,8 +869,12 @@ class FilmService:
             )
         return "ok", None
 
-    def _prediction_model(self) -> tuple[TwinResult, float]:
-        """Twins of the last computation; rebuilt from the current ratings after a restart."""
+    def _prediction_model(self) -> Predictions:
+        """Predictions for all films from the last computation; rebuilt after a restart.
+
+        Predicting every film once costs about as much as predicting a few (selecting the twins'
+        rows dominates), so each search afterwards is a plain array lookup.
+        """
         meta = self.repo.get_setting("recs_meta")
         if meta is None:
             self.recompute()
@@ -860,17 +882,18 @@ class FilmService:
         key = meta.get("computed_at")
         model = self._model
         if model is not None and model[0] == key:
-            return model[1], model[2]
+            return model[1]
         with self._model_lock:
             model = self._model
             if model is not None and model[0] == key:
-                return model[1], model[2]
+                return model[1]
             data = self.require_data()
             cols, vals = user_arrays(data, self.repo.ratings_for_cf())
             user_mean = float(vals.mean()) if vals.size else data.global_mean
             twins = compute_similarities(data.matrix, cols, vals, self.config)
-            self._model = (key, twins, user_mean)
-            return twins, user_mean
+            pred = predict_all(data, twins, user_mean, self.config)
+            self._model = (key, pred)
+            return pred
 
     def warm_predictions(self) -> bool:
         """Prepare the prediction model in the background (the search page calls this)."""
@@ -891,14 +914,14 @@ class FilmService:
         ]
         if not pairs:
             return {}
-        twins, user_mean = self._prediction_model()
+        pred = self._prediction_model()
         columns = np.array([c for _, c in pairs], dtype=np.int64)
-        pred = predict_all(data, twins, user_mean, self.config, columns)
-        scores = np.round(from_ml_array(pred.final_pred), 1)
-        means = from_ml_array(pred.twin_mean)
+        scores = np.round(from_ml_array(pred.final_pred[columns]), 1)
+        means = from_ml_array(pred.twin_mean[columns])
+        supports = pred.support[columns]
         result: dict[int, dict[str, Any]] = {}
         for i, (film_id, _) in enumerate(pairs):
-            support = int(pred.support[i])
+            support = int(supports[i])
             score = float(scores[i])
             if support > 0:
                 twin_mean = round(float(means[i]), 1)
@@ -1290,7 +1313,7 @@ class FilmService:
         return result
 
     async def search_tmdb(self, query: str, year: int | None = None) -> list[dict[str, Any]]:
-        async with self._client() as client:
+        async with self._client(interactive=True) as client:
             results = await client.search_movie(query, year)
         return [
             {

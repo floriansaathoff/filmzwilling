@@ -41,6 +41,7 @@ class RecommendationResult:
     twins: TwinResult
     user_mean: float
     n_used_ratings: int
+    predictions: Predictions | None = None
 
 
 def format_reason(support: int, twin_mean: float) -> str:
@@ -164,5 +165,9 @@ def recommend(
         for c, s, m in zip(chosen, scores, means, strict=True)
     ]
     return RecommendationResult(
-        recommendations=recs, twins=twins, user_mean=user_mean, n_used_ratings=int(cols.size)
+        recommendations=recs,
+        twins=twins,
+        user_mean=user_mean,
+        n_used_ratings=int(cols.size),
+        predictions=pred,
     )
