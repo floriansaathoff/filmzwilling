@@ -29,8 +29,13 @@ let timer = null;
 function badge(item) {
   const p = item.prediction;
   if (!p) return el("span", { class: "tile-match none", title: "Keine Vorhersage möglich" }, "–");
-  return el("span", { class: `tile-match${p.confident ? "" : " uncertain"}`, title: p.confident ? "Vorhersage deiner Note" : "Unsichere Vorhersage: wenige Zwillinge kennen den Film" },
-    p.score_text, el("small", { text: p.confident ? "Prognose" : "unsicher" }));
+  const neighbors = p.method === "neighbors";
+  const label = neighbors ? "geschätzt" : p.confident ? "Prognose" : "unsicher";
+  const title = neighbors
+    ? "Nicht in MovieLens: geschätzt aus ähnlichen Filmen"
+    : p.confident ? "Vorhersage deiner Note" : "Unsichere Vorhersage: wenige Zwillinge kennen den Film";
+  return el("span", { class: `tile-match${p.confident ? "" : " uncertain"}`, title },
+    p.score_text, el("small", { text: label }));
 }
 
 function reasonText(item) {
@@ -115,20 +120,53 @@ async function search() {
   const mine = ++requestNo;
   meta.textContent = "Suche …";
   try {
-    const data = await getJSON(`/api/search?q=${encodeURIComponent(q)}`);
+    // Local hits first (no network), then the same search with TMDB.
+    const local = await getJSON(`/api/search?q=${encodeURIComponent(q)}&tmdb=0`);
     if (mine !== requestNo) return;
-    grid.replaceChildren(...data.items.map(tile));
-    meta.textContent = data.items.length
-      ? `${data.items.length} Treffer für „${q}“`
-      : `Nichts gefunden für „${q}“.`;
-    if (data.items.length) setAmbient(data.items[0].poster_url);
-    if (focusResults) focusFirstResult();
+    showResults(local.items, q, local.online);
+    if (!local.online) return;
+    const full = await getJSON(`/api/search?q=${encodeURIComponent(q)}`);
+    if (mine !== requestNo) return;
+    mergeResults(full.items, q);
   } catch (error) {
     if (mine !== requestNo) return;
-    meta.textContent = "";
-    if (focusResults) focusFirstResult();
+    if (!grid.querySelector(".tile")) {
+      meta.textContent = "";
+      if (focusResults) focusFirstResult();
+    }
     toast(error.message, "error");
   }
+}
+
+function resultText(count, q, pending) {
+  const text = count ? `${count} Treffer für „${q}“` : pending ? "" : `Nichts gefunden für „${q}“.`;
+  return pending ? `${text}${text ? " · " : ""}TMDB wird gefragt …` : text;
+}
+
+function showResults(items, q, pending) {
+  grid.replaceChildren(...items.map(tile));
+  meta.textContent = resultText(items.length, q, pending);
+  if (items.length) setAmbient(items[0].poster_url);
+  if (focusResults && (items.length || !pending)) focusFirstResult();
+}
+
+// While someone moves through the results, tiles keep their place: updated in place, new ones
+// at the end. Otherwise the list takes TMDB's order (more relevant).
+function mergeResults(items, q) {
+  const active = document.activeElement;
+  const focusedId = grid.contains(active) && active.classList.contains("tile") ? active.dataset.filmId : null;
+  if (focusedId === null) {
+    showResults(items, q, false);
+    return;
+  }
+  const fresh = new Map(items.map((item) => [String(item.film_id), item]));
+  const shown = [...grid.querySelectorAll(".tile")].map((node) => fresh.get(node.dataset.filmId) || tileItems.get(node));
+  const shownIds = new Set(shown.map((item) => String(item.film_id)));
+  const merged = [...shown, ...items.filter((item) => !shownIds.has(String(item.film_id)))];
+  grid.replaceChildren(...merged.map(tile));
+  meta.textContent = resultText(merged.length, q, false);
+  const again = grid.querySelector(`.tile[data-film-id="${focusedId}"]`);
+  if (again) padFocus(again);
 }
 
 const scheduleSearch = (delay = 300) => { clearTimeout(timer); timer = setTimeout(search, delay); };

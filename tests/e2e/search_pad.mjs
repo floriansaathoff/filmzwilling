@@ -84,6 +84,36 @@ try {
   const found = await api(`/api/search?q=${encodeURIComponent(title)}`);
   check(found.items.find((i) => i.film_id === filmId)?.own_score === score, "rating not stored");
 
+  // --- two rounds: local hits at once, TMDB hits later (simulated: the demo is offline) ---
+  const twin = await browser.newPage({ viewport: { width: 1280, height: 860 } });
+  twin.on("pageerror", (e) => errors.push(String(e)));
+  await twin.addInitScript(padScript);
+  const extra = { film_id: 987654, tmdb_id: 987654, title: "Später Treffer", year: 2026, poster_url: "/poster/1.svg", genres: [], own_score: null, in_movielens: false,
+    prediction: { score: 7.4, score_text: "7,4", support: 8, confident: true, method: "neighbors", reason: "Nicht in MovieLens: geschätzt über 8 ähnliche Filme" } };
+  await twin.route("**/api/search?*", async (route) => {
+    const url = new URL(route.request().url());
+    const response = await route.fetch();
+    const body = await response.json();
+    if (url.searchParams.get("tmdb") === "0") {
+      await route.fulfill({ response, json: { ...body, online: true } });
+    } else {
+      await wait(1500);
+      await route.fulfill({ response, json: { ...body, items: [extra, ...body.items] } });
+    }
+  });
+  await twin.goto(`${base}/suche?q=Ha`);
+  await twin.evaluate(() => window.connectPad());
+  await twin.waitForSelector("#search-grid .tile");
+  check(/TMDB/.test(await twin.textContent("#search-meta")), "first round should say TMDB is still asked");
+  const pressTwin = async (...names) => { for (const n of names) await twin.evaluate((b) => window.pad.press(b), n); };
+  await twin.focus("#search-grid .tile");
+  await pressTwin("right");
+  const kept = await twin.evaluate(() => document.activeElement.dataset.filmId);
+  await twin.waitForSelector('.tile[data-film-id="987654"]', { timeout: 5000 });
+  check(await twin.evaluate(() => document.activeElement.dataset.filmId) === kept, "focus jumped when TMDB hits arrived");
+  check(await twin.evaluate(() => document.querySelector("#search-grid .tile:last-child").dataset.filmId) === "987654", "new hit should be appended while navigating");
+  check(/geschätzt/.test(await twin.textContent('.tile[data-film-id="987654"] .tile-match')), "neighbor prediction label missing");
+
   // --- phone ---
   const phone = await browser.newPage({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
   phone.on("pageerror", (e) => errors.push(String(e)));

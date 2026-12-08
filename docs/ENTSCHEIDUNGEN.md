@@ -368,3 +368,25 @@ oder „[4K UHD]“ werden vor der Suche entfernt. TMDB-Ergebnisse mit `media_ty
   Hintergrund (nur solange weniger Treffer als eine Seite da sind). Die Seite fragt alle 2,5 s
   nach, rendert nur bei geänderten Treffern neu und behält den fokussierten Film, damit der
   Controller nicht springt. Filme, die TMDB nicht kennt, merkt sich der Service bis zum Neustart.
+
+
+## Suche: schneller und mit Schätzung für Filme ohne MovieLens
+
+- **Alle Prognosen vorrechnen.** Für wenige Filme zu rechnen kostete fast so viel wie für alle
+  (das Auswählen der rund 80 000 Zwillingszeilen dominiert). Der Service hält deshalb nach jeder
+  Neuberechnung die Prognosen aller Filme; eine Suche schlägt nur nach. Mit echten Daten sank der
+  lokale Teil einer Suche von rund 200 auf rund 70 ms.
+- **TMDB gibt schnell auf.** Für die Suche zwei Versuche mit 5 s Timeout statt fünf mit 15 s,
+  danach nur lokale Treffer. Der Abgleich im Hintergrund behält die geduldigen Werte.
+- **Zwei Runden.** Die Seite fragt zuerst ohne TMDB (`/api/search?tmdb=0`, nur lokal und aus dem
+  Cache) und zeigt das sofort, dann mit TMDB. Hat der Controller schon eine Kachel fokussiert,
+  bleiben alle Kacheln an ihrem Platz und neue kommen ans Ende, damit nichts springt.
+- **Nachbarfilme für Filme ohne MovieLens.** Für solche Filme fragt die Suche TMDB nach
+  `recommendations` (bei zu wenigen Treffern zusätzlich `similar`), nimmt die ersten zehn, die in
+  MovieLens stehen, und mittelt dort die eigene Note oder sonst die Prognose der Zwillinge. Ab
+  sechs Nachbarn gilt der Wert als sicher, unter drei gibt es keinen. Geprüft mit Florians 272
+  Noten in 5-facher Kreuzvalidierung, mit MovieLens-Nachbarn (Kosinus über die Bewertungsspalten)
+  als Ersatz für TMDB, das in der Cloud nicht erreichbar war: Zwillinge MAE 0,96 und Spearman
+  0,46, Nachbarfilme knapp dahinter (MAE 1,02, Spearman 0,39), nur der eigene Schnitt
+  MAE 1,09 und Spearman um 0. Genre plus Filmdurchschnitt (Ridge-Regression) kam kaum über den
+  Schnitt (Spearman 0,12 bis 0,16) und wurde verworfen.

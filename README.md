@@ -298,15 +298,19 @@ Unter „Suchen“ findest du jeden Film, auch solche, die nie in der Empfehlung
 Jeder Treffer zeigt die vorhergesagte Note („Prognose 7,8“), berechnet genau wie die
 Empfehlungen aus deinen Zwillingen. Kennen nur wenige Zwillinge den Film (weniger als 5), steht
 dort „unsicher“; kennt ihn keiner, ist es eine Schätzung aus deinem Schnitt und dem
-Filmdurchschnitt. Filme, die nicht in MovieLens sind (zum Beispiel ganz neue), haben keine
-Prognose. Hast du einen Film schon bewertet, steht deine Note oben rechts auf dem Poster. Ein
+Filmdurchschnitt. Filme, die nicht in MovieLens sind (zum Beispiel ganz neue), bekommen mit
+TMDB-Zugang eine Schätzung über ähnliche Filme („geschätzt“): TMDB nennt verwandte Filme, und
+die Note ist der Schnitt deiner Noten oder Prognosen für die ersten zehn davon, die in MovieLens
+stehen. Bei weniger als drei solchen Filmen gibt es keine Schätzung. Hast du einen Film schon bewertet, steht deine Note oben rechts auf dem Poster. Ein
 Klick (am Controller A) öffnet die Detailansicht: dort bewertest du den Film direkt oder änderst
 deine Note. Ohne Mindestzahl von 30 Bewertungen findet die Suche Filme, zeigt aber noch keine
 Prognose.
 
 Gesucht wird in deutschen Titeln, Originaltiteln und MovieLens-Titeln; mit TMDB-Zugang kommen die
-TMDB-Treffer zuerst, weil TMDB nach Relevanz sortiert und jeden deutschen Titel kennt. Die Suche
-steht in der URL (`/suche?q=Der%20Pate`).
+TMDB-Treffer zuerst, weil TMDB nach Relevanz sortiert und jeden deutschen Titel kennt. Die
+lokalen Treffer erscheinen sofort, die TMDB-Treffer kommen danach dazu. Bist du mit dem
+Controller schon in den Treffern unterwegs, bleiben die Kacheln stehen und neue kommen ans Ende.
+Die Suche steht in der URL (`/suche?q=Der%20Pate`).
 
 Mit dem Controller: A auf dem Suchfeld öffnet eine Bildschirmtastatur (QWERTZ mit Umlauten).
 Steuerkreuz wählt die Taste, A tippt, X löscht, Y setzt ein Leerzeichen, Start (oder „Fertig“)
