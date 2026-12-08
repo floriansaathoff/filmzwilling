@@ -513,6 +513,22 @@ class Repository:
     def films_missing_offers(self, film_ids: Iterable[int], max_age_days: int = 7) -> list[int]:
         return self._stale(film_ids, "providers_fetched_at", max_age_days)
 
+    def films_never_checked(self, film_ids: Iterable[int]) -> list[int]:
+        """Films with a TMDB id whose details or providers were never fetched (unlike stale
+        data, the filters know nothing about runtime or providers for these)."""
+        ids = list(dict.fromkeys(int(i) for i in film_ids))
+        found: set[int] = set()
+        with self.db.connection() as conn:
+            for chunk in _chunks(ids):
+                marks = ",".join("?" * len(chunk))
+                rows = conn.execute(
+                    f"SELECT id FROM films WHERE id IN ({marks}) AND tmdb_id IS NOT NULL "
+                    "AND (meta_fetched_at IS NULL OR providers_fetched_at IS NULL)",
+                    chunk,
+                )
+                found.update(int(r[0]) for r in rows)
+        return [i for i in ids if i in found]
+
     def popular_film_ids(self, limit: int) -> list[int]:
         """Films with movielens_id and tmdb_id ordered by popularity rank."""
         with self.db.connection() as conn:

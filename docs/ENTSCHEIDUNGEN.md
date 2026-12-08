@@ -356,3 +356,15 @@ oder „[4K UHD]“ werden vor der Suche entfernt. TMDB-Ergebnisse mit `media_ty
   Texteingabe. Die Tastatur ist ein Raster aus Knöpfen mit 11 gleich breiten Spalten, so läuft die
   bestehende räumliche Fokussteuerung gerade nach oben und unten. Logik ohne DOM in `keyboard.js`.
 
+
+## Filter brauchen TMDB-Daten auch jenseits der Top 3000
+
+- **Nachladen beim Filtern.** Nach einer Neuberechnung lädt der Service Anbieter und Laufzeit
+  nur für die besten `provider_candidates` (3000) Empfehlungen. Mit vielen Zwillingen gibt es
+  aber Zehntausende Kandidaten; ein Filter wie „Disney+, Animation, ab 2015, ab 70 Min.“ fand
+  deshalb nichts, weil die passenden Filme weiter hinten lagen und ohne Anbieter und Laufzeit
+  still herausfielen. Jetzt sucht `recommendations()` die Filme, die alle übrigen Filter
+  erfüllen, aber noch nie bei TMDB abgefragt wurden, und lädt sie in Runden zu 200 im
+  Hintergrund (nur solange weniger Treffer als eine Seite da sind). Die Seite fragt alle 2,5 s
+  nach, rendert nur bei geänderten Treffern neu und behält den fokussierten Film, damit der
+  Controller nicht springt. Filme, die TMDB nicht kennt, merkt sich der Service bis zum Neustart.

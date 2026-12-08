@@ -358,3 +358,70 @@ def test_availability_also_fetches_missing_metadata(
         assert item["runtime"] == 99
         assert item["poster_url"].startswith("https://image.tmdb.org/")
     assert asyncio.run(svc.refresh_availability(limit=5, force=False)) == 0  # all fresh now
+
+
+def test_filter_fetches_availability_beyond_top_candidates(
+    tmp_path: Path, synthetic_data, synthetic_ds: SyntheticDataset
+) -> None:
+    """Only the top `provider_candidates` get offers after a recompute; a provider filter must
+    not silently drop every lower ranked film, it fetches their offers in the background."""
+    import httpx
+
+    from conftest import load_json, tmdb_fixture_handler
+
+    template = load_json("movie_27205.json")
+    extra: dict[str, object] = {}
+    for tmdb_id in synthetic_ds.links["tmdbId"].dropna():
+        payload = dict(template)
+        payload.update({"id": int(tmdb_id), "title": f"Titel {int(tmdb_id)}", "runtime": 99})
+        extra[f"/movie/{int(tmdb_id)}"] = payload
+    settings = Settings(data_dir=tmp_path / "filter", offline=False)
+    svc = FilmService(
+        settings,
+        data=synthetic_data,
+        config=RecommenderConfig(provider_candidates=3),
+        transport=httpx.MockTransport(tmdb_fixture_handler(extra)),
+    )
+    svc.sync_movielens_films()
+    rate_movielens(svc, synthetic_user_ratings(synthetic_ds, 0, n=40, seed=5))
+    svc.recompute()
+    svc.wait_for_background(timeout=60)
+    flt = RecFilter(providers=frozenset({8}), min_runtime=70)
+    first = svc.recommendations(flt, limit=500)
+    assert first["total"] <= 3
+    assert first["unchecked"] > 0
+    svc.wait_for_background(timeout=60)
+    second = svc.recommendations(flt, limit=500)
+    assert second["total"] > first["total"]
+    assert second["unchecked"] < first["unchecked"]
+    assert all(item["runtime"] == 99 for item in second["items"])
+    # Filters TMDB data is not needed for never trigger a fetch.
+    assert svc.recommendations(RecFilter(), limit=500)["unchecked"] == 0
+
+
+def test_filter_does_not_retry_films_unknown_to_tmdb(
+    tmp_path: Path, synthetic_data, synthetic_ds: SyntheticDataset
+) -> None:
+    import httpx
+
+    from conftest import tmdb_fixture_handler
+
+    settings = Settings(data_dir=tmp_path / "missing", offline=False)
+    svc = FilmService(
+        settings,
+        data=synthetic_data,
+        config=RecommenderConfig(provider_candidates=1),
+        transport=httpx.MockTransport(tmdb_fixture_handler()),
+    )
+    svc.sync_movielens_films()
+    rate_movielens(svc, synthetic_user_ratings(synthetic_ds, 0, n=40, seed=5))
+    svc.recompute()
+    svc.wait_for_background(timeout=60)
+    flt = RecFilter(providers=frozenset({8}))
+    before = svc.recommendations(flt, limit=5000)["unchecked"]
+    for _ in range(50):
+        svc.wait_for_background(timeout=60)
+        result = svc.recommendations(flt, limit=5000)
+        if not result["loading"]:
+            break
+    assert result["unchecked"] == 0 < before
