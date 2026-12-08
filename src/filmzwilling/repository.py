@@ -1050,6 +1050,30 @@ class Repository:
                 (json.dumps(meta, ensure_ascii=False),),
             )
 
+    def recommendation_rows(self) -> list[tuple[Any, ...]]:
+        """Everything the filters need about each recommendation, in rank order, in one query:
+        (film_id, score, support, twin_mean, year, runtime, genres, vote_average, checked).
+        year falls back to MovieLens, genres stay raw JSON (TMDB, else MovieLens)."""
+        with self.db.connection() as conn:
+            rows = conn.execute(
+                "SELECT f.id, r.score, r.support, r.twin_mean, COALESCE(f.year, f.ml_year), "
+                "f.runtime, f.genres, f.ml_genres, f.vote_average, "
+                "f.tmdb_id IS NULL OR (f.meta_fetched_at IS NOT NULL "
+                "AND f.providers_fetched_at IS NOT NULL) "
+                "FROM recommendations r JOIN films f ON f.id = r.film_id ORDER BY r.rank"
+            ).fetchall()
+        return [tuple(r) for r in rows]
+
+    def offer_pairs(self) -> dict[int, tuple[tuple[int, str], ...]]:
+        """(provider_id, category) per film, for filtering only."""
+        result: dict[int, list[tuple[int, str]]] = {}
+        with self.db.connection() as conn:
+            for film_id, provider_id, category in conn.execute(
+                "SELECT film_id, provider_id, category FROM film_offers"
+            ):
+                result.setdefault(film_id, []).append((provider_id, category))
+        return {k: tuple(v) for k, v in result.items()}
+
     def load_recommendations(self) -> list[StoredRecommendation]:
         with self.db.connection() as conn:
             rows = conn.execute(
