@@ -24,6 +24,8 @@ META_TTL = timedelta(days=30)
 PROVIDER_TTL = timedelta(days=7)
 SEARCH_TTL = timedelta(days=30)
 VIDEO_TTL = timedelta(days=14)
+RELATED_TTL = timedelta(days=30)
+RELATED_KINDS = ("recommendations", "similar")
 VIDEO_LANGUAGES = "de,en,null"
 LANGUAGE = "de-DE"
 REGION = "DE"
@@ -421,6 +423,19 @@ class TMDBClient:
             ) or {"results": []}
             self._store(key, payload)
         return parse_videos(payload)
+
+    async def related(self, tmdb_id: int, kind: str = "recommendations") -> list[int]:
+        """TMDB ids of films TMDB relates to `tmdb_id` ("recommendations" or "similar")."""
+        if kind not in RELATED_KINDS:
+            raise ValueError(kind)
+        key = f"{kind}:{tmdb_id}"
+        payload = self._cached(key, RELATED_TTL)
+        if payload is None:
+            data = await self.get_json(f"/movie/{tmdb_id}/{kind}", {"language": LANGUAGE})
+            results = (data or {}).get("results") or []
+            payload = {"ids": [int(r["id"]) for r in results if "id" in r]}
+            self._store(key, payload)
+        return [int(i) for i in payload.get("ids") or []]
 
     async def search_movie(self, query: str, year: int | None = None) -> list[SearchResult]:
         key = f"search:{query.strip().lower()}|{year or ''}"

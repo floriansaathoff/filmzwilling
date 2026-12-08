@@ -515,8 +515,9 @@ def create_app(service: FilmService, limiter: LoginLimiter | None = None) -> Fas
     async def search(
         q: Annotated[str, Query(max_length=200)] = "",
         limit: Annotated[int, Query(ge=1, le=60)] = 24,
+        tmdb: bool = True,
     ) -> dict[str, Any]:
-        return await service.search(q, limit=limit)
+        return await service.search(q, limit=limit, use_tmdb=tmdb)
 
     # --- my ratings -----------------------------------------------------------------------
     @app.get("/api/ratings")

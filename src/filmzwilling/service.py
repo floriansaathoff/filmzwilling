@@ -77,6 +77,7 @@ from filmzwilling.scale import (
 )
 from filmzwilling.similarity import compute_similarities
 from filmzwilling.tmdb import (
+    RELATED_KINDS,
     MovieDetails,
     Provider,
     TMDBClient,
@@ -92,6 +93,10 @@ log = logging.getLogger(__name__)
 # Searches someone waits for: one retry and a short timeout, then local results only.
 INTERACTIVE_RETRIES = 2
 INTERACTIVE_TIMEOUT = 5.0
+# Films without MovieLens data: note from the films TMDB relates to them ("Nachbarfilme").
+NEIGHBOR_COUNT = 10
+NEIGHBOR_MIN = 3
+NEIGHBOR_CONFIDENT = 6
 
 NO_DATA_MESSAGE = "MovieLens-Daten fehlen. Bitte zuerst 'filmzwilling setup' ausführen."
 OFFLINE_MESSAGE = "TMDB ist nicht verfügbar (Offline- oder Demo-Modus)."
@@ -188,6 +193,7 @@ class FilmService:
         # Predictions for every MovieLens film from the last computation (search looks them up).
         self._model: tuple[str | None, Predictions] | None = None
         self._model_lock = threading.Lock()
+        self._tmdb_columns: tuple[np.ndarray, np.ndarray] | None = None
 
     # --- infrastructure -------------------------------------------------------------------
     def data(self) -> ProcessedData | None:
@@ -936,22 +942,117 @@ class FilmService:
                 "twin_mean": twin_mean,
                 "reason": reason,
                 "confident": support >= self.config.min_support,
+                "method": "twins",
             }
         return result
 
-    async def search(self, query: str, limit: int = 24) -> dict[str, Any]:
+    def _columns_for_tmdb(self, tmdb_ids: list[int]) -> list[int]:
+        """MovieLens columns of the given TMDB ids, in the given order (unknown ids dropped)."""
+        if self._tmdb_columns is None:
+            data = self.require_data()
+            raw = data.movies["tmdbId"].astype("Float64").to_numpy(np.float64, na_value=np.nan)
+            known = np.flatnonzero(~np.isnan(raw))
+            order = np.argsort(raw[known], kind="stable")
+            self._tmdb_columns = (raw[known][order].astype(np.int64), known[order])
+        keys, cols = self._tmdb_columns
+        wanted = np.asarray(tmdb_ids, dtype=np.int64)
+        pos = np.clip(np.searchsorted(keys, wanted), 0, max(keys.size - 1, 0))
+        hit = keys.size > 0 and wanted.size > 0
+        found = (keys[pos] == wanted) if hit else np.zeros(wanted.size, dtype=bool)
+        return [int(c) for c in cols[pos[found]]]
+
+    def neighbor_predictions(self, related: dict[int, list[int]]) -> dict[int, dict[str, Any]]:
+        """Predicted note for films without MovieLens data, from related MovieLens films.
+
+        `related` maps film id -> TMDB ids TMDB relates to the film, best first. The note is the
+        mean over the first NEIGHBOR_COUNT related films that are in MovieLens: the own note
+        where rated, otherwise the twins' prediction. In a 5-fold check on real ratings this
+        came close to the twins themselves (docs/ENTSCHEIDUNGEN.md).
+        """
+        if not related or self.prediction_status()[0] != "ok":
+            return {}
+        data = self.require_data()
+        pred = self._prediction_model()
+        own_cols, own_vals = user_arrays(data, self.repo.ratings_for_cf())
+        values = pred.final_pred.copy()
+        values[own_cols] = own_vals
+        result: dict[int, dict[str, Any]] = {}
+        for film_id, tmdb_ids in related.items():
+            cols = list(dict.fromkeys(self._columns_for_tmdb(tmdb_ids)))[:NEIGHBOR_COUNT]
+            if len(cols) < NEIGHBOR_MIN:
+                continue
+            score = round(float(from_ml_array(np.array([values[cols].mean()]))[0]), 1)
+            n = len(cols)
+            result[film_id] = {
+                "score": score,
+                "score_text": german_number(score),
+                "support": n,
+                "twin_mean": None,
+                "reason": f"Nicht in MovieLens: geschätzt über {n} ähnliche Filme",
+                "confident": n >= NEIGHBOR_CONFIDENT,
+                "method": "neighbors",
+            }
+        return result
+
+    async def _related_tmdb_ids(
+        self, tmdb_ids: list[int], *, network: bool
+    ) -> dict[int, list[int]]:
+        """Related TMDB ids per TMDB id: recommendations, plus similar films if too few.
+
+        Without `network` only cached answers are used (the fast first round of the search).
+        """
+
+        def cached(tmdb_id: int, kind: str) -> list[int] | None:
+            hit = self.repo.cache_get(f"{kind}:{tmdb_id}")
+            return None if hit is None else [int(i) for i in hit[0].get("ids") or []]
+
+        async def fetch(client: TMDBClient | None, tmdb_id: int) -> list[int]:
+            ids: list[int] = []
+            for kind in RELATED_KINDS:
+                found = cached(tmdb_id, kind)
+                if found is None and client is not None:
+                    try:
+                        found = await client.related(tmdb_id, kind)
+                    except (TMDBError, httpx.HTTPError) as exc:
+                        log.warning("TMDB-Nachbarfilme fehlgeschlagen: %s", exc)
+                        found = None
+                ids.extend(found or [])
+                if len(self._columns_for_tmdb(ids)) >= NEIGHBOR_COUNT:
+                    break
+            return ids
+
+        if not tmdb_ids:
+            return {}
+        client = self.tmdb(interactive=True) if network else None
+        try:
+            found = await asyncio.gather(*(fetch(client, t) for t in tmdb_ids))
+        finally:
+            if client is not None:
+                await client.aclose()
+        return dict(zip(tmdb_ids, found, strict=True))
+
+    async def search(self, query: str, limit: int = 24, *, use_tmdb: bool = True) -> dict[str, Any]:
         """Films matching `query` with predicted note and own rating.
 
         Local titles (German, original, MovieLens) are searched in the database; online, TMDB
         results come first because TMDB ranks by relevance and knows every German title.
+        With `use_tmdb=False` nothing goes over the network (the page shows that answer at
+        once and asks again with TMDB).
         """
         q = query.strip()
         status, message = self.prediction_status()
-        base: dict[str, Any] = {"query": q, "status": status, "message": message, "items": []}
+        base: dict[str, Any] = {
+            "query": q,
+            "status": status,
+            "message": message,
+            "online": self.online,
+            "items": [],
+        }
         if len(q) < 2:
             return base
         ordered: list[int] = []
-        if self.online:
+        network = self.online and use_tmdb
+        if network:
             try:
                 found = await self.search_tmdb(q)
             except (ServiceError, TMDBError, httpx.HTTPError) as exc:
@@ -966,7 +1067,22 @@ class FilmService:
                 ordered.append(film_id)
         # The twin model may need seconds after a restart: keep the event loop free.
         items = await asyncio.to_thread(self._search_items, q, ordered, limit)
-        return {**base, "items": items}
+        cold = {
+            int(i["tmdb_id"]): i
+            for i in items
+            if i["prediction"] is None and i["tmdb_id"] and not i["in_movielens"]
+        }
+        if cold and status == "ok":
+            related = await self._related_tmdb_ids(list(cold), network=network)
+            by_film = {cold[t]["film_id"]: ids for t, ids in related.items()}
+            predictions = await asyncio.to_thread(self.neighbor_predictions, by_film)
+            for item in cold.values():
+                prediction = predictions.get(item["film_id"])
+                if prediction is not None:
+                    item["prediction"] = prediction
+                    item["score_text"] = prediction["score_text"]
+                    item["reason"] = prediction["reason"]
+        return {**base, "tmdb": network, "items": items}
 
     def _search_items(self, q: str, ordered: list[int], limit: int) -> list[dict[str, Any]]:
         for film in self.repo.search_films(q, limit=limit):
