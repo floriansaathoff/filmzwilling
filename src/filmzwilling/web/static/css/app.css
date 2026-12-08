@@ -321,7 +321,11 @@ legend { color: var(--muted); padding: 0 0.4rem; font-size: 0.9rem; }
   font-weight: 500; white-space: nowrap; user-select: none;
   transition: background 0.37s var(--abyss-ease), color 0.37s var(--abyss-ease), transform 0.37s var(--abyss-ease), box-shadow 0.37s var(--abyss-ease);
 }
-.chip-face img { width: 24px; height: 24px; border-radius: 6px; margin-left: -0.45rem; }
+.chip-face img { width: 24px; height: 24px; border-radius: 6px; margin-left: -0.45rem; flex: none; }
+/* Long provider names ("Amazon Prime Video Free with Ads") must not run out of the panel on
+   narrow phones: the chip may shrink to the row and its label wraps. */
+.chip-row .chip-toggle { max-width: 100%; min-width: 0; }
+.chip-row .chip-face { max-width: 100%; white-space: normal; overflow-wrap: anywhere; line-height: 1.25; }
 .chip-toggle:hover .chip-face, summary.chip-face:hover { background: rgba(255, 255, 255, 0.14); color: var(--text); }
 .chip-toggle input:checked + .chip-face { background: rgb(var(--abyss-accent)); color: #121212; border-color: transparent; }
 .chip-toggle input:checked + .chip-face::before { content: ""; width: 0.55em; height: 0.55em; border-radius: 50%; background: #121212; margin-left: -0.2rem; }

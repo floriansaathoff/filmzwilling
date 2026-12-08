@@ -23,7 +23,14 @@ from filmzwilling import matching
 from filmzwilling.config import RecommenderConfig, Settings
 from filmzwilling.db import Database
 from filmzwilling.evaluate import EvalResult, cross_validate
-from filmzwilling.filters import RecFilter, RecItem, apply_filters, filter_to_params, parse_filter
+from filmzwilling.filters import (
+    RecFilter,
+    RecItem,
+    apply_filters,
+    filter_to_params,
+    item_matches,
+    parse_filter,
+)
 from filmzwilling.importers.common import ImportReport, ParseResult, store_events
 from filmzwilling.importers.generic_csv import parse_generic_csv
 from filmzwilling.importers.netflix import parse_netflix
@@ -78,6 +85,9 @@ log = logging.getLogger(__name__)
 
 NO_DATA_MESSAGE = "MovieLens-Daten fehlen. Bitte zuerst 'filmzwilling setup' ausführen."
 OFFLINE_MESSAGE = "TMDB ist nicht verfügbar (Offline- oder Demo-Modus)."
+# Films per background round when a filter needs TMDB data that recommendations below the
+# top `provider_candidates` do not have yet (providers, runtime).
+FILTER_FETCH_BATCH = 200
 NOT_FOUND_NOTE = "Nicht in MovieLens gefunden."
 TMDB_MOVIE_URL = "https://www.themoviedb.org/movie/{}"
 CATEGORY_LABELS = {
@@ -159,6 +169,7 @@ class FilmService:
         self._thread_lock = threading.Lock()
         self._compute_lock = threading.Lock()
         self._items_cache: list[RecItem] | None = None
+        self._tmdb_missing: set[int] = set()
         self._title_index: tuple[list[str], list[int]] | None = None
         self._insights_cache: tuple[Any, dict[str, Any]] | None = None
         self.last_error: str | None = None
@@ -255,6 +266,11 @@ class FilmService:
             self._threads[name] = thread
             thread.start()
             return True
+
+    def _running(self, name: str) -> bool:
+        with self._thread_lock:
+            thread = self._threads.get(name)
+            return thread is not None and thread.is_alive()
 
     def wait_for_background(self, timeout: float | None = None) -> None:
         for thread in list(self._threads.values()):
@@ -549,13 +565,37 @@ class FilmService:
         excluded = self._excluded_film_ids()
         items = [i for i in self.recommendation_items() if i.film_id not in excluded]
         chosen = apply_filters(items, flt)
+        unchecked = self._unchecked_matches(items, flt) if len(chosen) < limit else []
+        loading = False
+        if unchecked and self.online:
+            batch = unchecked[:FILTER_FETCH_BATCH]
+            self._run_in_background(
+                "filter-availability", lambda: asyncio.run(self.fetch_availability(batch))
+            )
+            loading = self._running("filter-availability")
         return {
             **base,
             "status": "ok",
             "items": [i.extra for i in chosen[:limit]],
             "total": len(chosen),
             "computed_at": meta.get("computed_at"),
+            "unchecked": len(unchecked),
+            "loading": loading,
         }
+
+    def _unchecked_matches(self, items: list[RecItem], flt: RecFilter) -> list[int]:
+        """Recommendations that pass every filter except providers and runtime, but whose
+        TMDB data was never fetched, best score first. Availability is only fetched for the
+        top `provider_candidates` after a recompute, so without this a filter such as
+        "Disney+, animation" silently dropped every lower ranked film."""
+        if flt.providers is None and flt.min_runtime is None and flt.max_runtime is None:
+            return []
+        loose = replace(flt, providers=None, min_runtime=None, max_runtime=None)
+        candidates = [i.film_id for i in items if item_matches(i, loose)]
+        if not candidates:
+            return []
+        unchecked = set(self.repo.films_never_checked(candidates)) - self._tmdb_missing
+        return [f for f in candidates if f in unchecked]
 
     def new_release_items(self, flt: RecFilter, *, limit: int = 60) -> list[dict[str, Any]]:
         ids = self.repo.list_new_releases()
@@ -1149,7 +1189,14 @@ class FilmService:
         ]
         films = self.repo.get_films(candidate_ids)
         chosen = [fid for fid in candidate_ids if films[fid].tmdb_id is not None][:limit]
-        # Candidates outside the rating queue usually have no metadata yet (no poster, no German
+        return await self.fetch_availability(chosen, force=force)
+
+    async def fetch_availability(self, film_ids: Iterable[int], *, force: bool = False) -> int:
+        """Fetch providers (and details where missing) for these films; returns how many."""
+        ids = list(film_ids)
+        films = self.repo.get_films(ids)
+        chosen = [fid for fid in ids if fid in films and films[fid].tmdb_id is not None]
+        # Films outside the rating queue usually have no metadata yet (no poster, no German
         # title): for those one full details call also returns the providers.
         needs_meta = set(self.repo.films_missing_metadata(chosen))
         stale_offers = set(chosen) if force else set(self.repo.films_missing_offers(chosen))
@@ -1168,8 +1215,11 @@ class FilmService:
         for film_id, details, offers in results:
             if details is not None:
                 self._store_details(details)
-            else:
-                self.repo.set_film_offers(film_id, offers or [])
+                continue
+            if film_id in needs_meta:
+                # Unknown at TMDB: remember it, so the filters do not ask for it again.
+                self._tmdb_missing.add(film_id)
+            self.repo.set_film_offers(film_id, offers or [])
         self._items_cache = None
         return len(chosen)
 
