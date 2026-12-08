@@ -292,6 +292,28 @@ Für sie gibt es keine Zwillingsdaten, sie sind nach TMDB-Note sortiert.
 reihum ein Fünftel deiner Bewertungen, sagt sie vorher und vergleicht mit dem einfachen
 Filmdurchschnitt.
 
+## Suchen
+
+Unter „Suchen“ findest du jeden Film, auch solche, die nie in der Empfehlungsliste auftauchen.
+Jeder Treffer zeigt die vorhergesagte Note („Prognose 7,8“), berechnet genau wie die
+Empfehlungen aus deinen Zwillingen. Kennen nur wenige Zwillinge den Film (weniger als 5), steht
+dort „unsicher“; kennt ihn keiner, ist es eine Schätzung aus deinem Schnitt und dem
+Filmdurchschnitt. Filme, die nicht in MovieLens sind (zum Beispiel ganz neue), haben keine
+Prognose. Hast du einen Film schon bewertet, steht deine Note oben rechts auf dem Poster. Ein
+Klick (am Controller A) öffnet die Detailansicht: dort bewertest du den Film direkt oder änderst
+deine Note. Ohne Mindestzahl von 30 Bewertungen findet die Suche Filme, zeigt aber noch keine
+Prognose.
+
+Gesucht wird in deutschen Titeln, Originaltiteln und MovieLens-Titeln; mit TMDB-Zugang kommen die
+TMDB-Treffer zuerst, weil TMDB nach Relevanz sortiert und jeden deutschen Titel kennt. Die Suche
+steht in der URL (`/suche?q=Der%20Pate`).
+
+Mit dem Controller: A auf dem Suchfeld öffnet eine Bildschirmtastatur (QWERTZ mit Umlauten).
+Steuerkreuz wählt die Taste, A tippt, X löscht, Y setzt ein Leerzeichen, Start (oder „Fertig“)
+schließt die Tastatur und springt auf den ersten Treffer, B schließt sie. Wörter beginnen
+automatisch groß. Am Handy und am PC geht die normale Tastatur, der Knopf „Tastatur“ blendet die
+Bildschirmtastatur trotzdem ein.
+
 ## Befehle
 
 | Befehl | Zweck |

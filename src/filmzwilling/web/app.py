@@ -39,6 +39,7 @@ FOOTER = (
 NAV = [
     ("/", "Bewerten", "rate"),
     ("/empfehlungen", "Empfehlungen", "recs"),
+    ("/suche", "Suchen", "search"),
     ("/bewertungen", "Meine Bewertungen", "ratings"),
     ("/zuordnung", "Zuordnung", "matching"),
     ("/zwillinge", "Zwillinge", "twins"),
@@ -269,6 +270,12 @@ def create_app(service: FilmService, limiter: LoginLimiter | None = None) -> Fas
             excluded_genres=repo.get_user_settings().excluded_genres,
             meta=repo.get_setting("recs_meta"),
         )
+
+    @app.get("/suche", response_class=HTMLResponse)
+    def search_page(request: Request, q: str = "") -> HTMLResponse:
+        status, message = service.prediction_status()
+        service.warm_predictions()
+        return page(request, "search.html", "search", query=q[:200], status=status, message=message)
 
     @app.get("/bewertungen", response_class=HTMLResponse)
     def ratings_page(request: Request) -> HTMLResponse:
@@ -502,6 +509,14 @@ def create_app(service: FilmService, limiter: LoginLimiter | None = None) -> Fas
     @app.get("/api/genres")
     def genres() -> dict[str, Any]:
         return {"items": repo.genres()}
+
+    # --- search ---------------------------------------------------------------------------
+    @app.get("/api/search")
+    async def search(
+        q: Annotated[str, Query(max_length=200)] = "",
+        limit: Annotated[int, Query(ge=1, le=60)] = 24,
+    ) -> dict[str, Any]:
+        return await service.search(q, limit=limit)
 
     # --- my ratings -----------------------------------------------------------------------
     @app.get("/api/ratings")

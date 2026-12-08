@@ -336,3 +336,23 @@ oder „[4K UHD]“ werden vor der Suche entfernt. TMDB-Ergebnisse mit `media_ty
   ohnehin nur von `127.0.0.1`. Endung `.cjs`, weil `package.json` `"type": "module"` setzt und PM2
   die Datei per `require` lädt. `deploy/systemd/` ist die Alternative mit engerer Sandbox. Docker
   bleibt als Anhang in der Anleitung.
+
+## Suche mit Prognose (08.12.2026)
+
+- **Gleiche Rechnung wie die Empfehlungen.** `predict_all` nimmt optional die Spalten der
+  gesuchten Filme und rechnet nur diese (Untermatrix der Zwillinge), das Ergebnis ist für diese
+  Spalten identisch mit der vollen Rechnung (Test `test_predict_all_columns_match_full`). Die
+  Zwillinge der letzten Berechnung hält der Service im Speicher; nach einem Neustart baut er sie
+  aus den gespeicherten Bewertungen neu (im Hintergrund beim Öffnen der Suchseite), damit die
+  erste Suche nicht wartet.
+- **Auch unsichere Werte zeigen.** Die Empfehlungsliste blendet Filme mit weniger als
+  `min_support` Zwillingen aus. In der Suche fragt Florian gezielt nach einem Film, also gibt es
+  immer einen Wert, aber gestrichelt und mit „unsicher“ markiert. Ohne Zwillinge ist es die
+  geschrumpfte Schätzung (eigener Schnitt plus Film-Bias).
+- **TMDB-Treffer zuerst.** Die lokale Suche kennt deutsche Titel nur für Filme mit geladenen
+  Metadaten. TMDB-Treffer, die noch nicht in `films` stehen, legt die Suche per `ensure_film` an,
+  damit man sie bewerten kann; Metadaten kommen im Hintergrund nach.
+- **Bildschirmtastatur statt Systemtastatur.** Mit dem Controller gibt es im Browser keine
+  Texteingabe. Die Tastatur ist ein Raster aus Knöpfen mit 11 gleich breiten Spalten, so läuft die
+  bestehende räumliche Fokussteuerung gerade nach oben und unten. Logik ohne DOM in `keyboard.js`.
+

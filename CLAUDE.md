@@ -67,7 +67,8 @@ filmzwilling demo                               # App mit synthetischen Daten, o
 - TMDB-Token ist optional: ohne `TMDB_READ_TOKEN` gehen Requests ohne Auth-Header raus (ein Proxy
   kann ihn anhängen). Erst ein 401 führt zur deutschen Fehlermeldung.
 - `FILMZWILLING_OFFLINE=1` schaltet TMDB ab; Demo-Ordner sind immer offline.
-- Frontend-Logik ohne DOM in `web/static/js/keys.js`, `queue.js`, `media.js` und `pad.js`, mit
+- Frontend-Logik ohne DOM in `web/static/js/keys.js`, `queue.js`, `media.js`, `pad.js` und
+  `keyboard.js` (Bildschirmtastatur der Suche), mit
   `node --test` getestet. Design: Abyss (MIT), siehe `docs/ENTSCHEIDUNGEN.md`; Trailer-Player in
   `player.js`, Controller in `gamepad.js`, 3D-Kamera in `orbit.js` (WebGL in
   `datascience.js`).

@@ -615,6 +615,19 @@ class Repository:
             row = conn.execute("SELECT score FROM ratings WHERE film_id = ?", (film_id,)).fetchone()
         return None if row is None else int(row["score"])
 
+    def ratings_for_films(self, film_ids: Iterable[int]) -> dict[int, int]:
+        """film_id -> note for the given films (unrated films are left out)."""
+        ids = list(dict.fromkeys(int(i) for i in film_ids))
+        result: dict[int, int] = {}
+        with self.db.connection() as conn:
+            for chunk in _chunks(ids):
+                marks = ",".join("?" * len(chunk))
+                for row in conn.execute(
+                    f"SELECT film_id, score FROM ratings WHERE film_id IN ({marks})", chunk
+                ):
+                    result[int(row[0])] = int(row[1])
+        return result
+
     def list_ratings(self, query: str | None = None) -> list[dict[str, Any]]:
         with self.db.connection() as conn:
             columns = ", ".join("f." + c.strip() for c in FILM_COLUMNS.split(","))

@@ -44,7 +44,7 @@ from filmzwilling.movielens import (
 )
 from filmzwilling.providers import default_provider_ids
 from filmzwilling.rating_queue import Progress, QueueEntry, build_queue, queue_progress
-from filmzwilling.recommender import recommend
+from filmzwilling.recommender import format_reason, predict_all, recommend, user_arrays
 from filmzwilling.repository import (
     Film,
     MovieLensFilm,
@@ -53,7 +53,16 @@ from filmzwilling.repository import (
     StoredRecommendation,
     StoredTwin,
 )
-from filmzwilling.scale import FACTOR, MAX_NOTE, MIN_NOTE, OFFSET, from_ml, validate_note
+from filmzwilling.scale import (
+    FACTOR,
+    MAX_NOTE,
+    MIN_NOTE,
+    OFFSET,
+    from_ml,
+    from_ml_array,
+    validate_note,
+)
+from filmzwilling.similarity import TwinResult, compute_similarities
 from filmzwilling.tmdb import (
     MovieDetails,
     Provider,
@@ -155,6 +164,9 @@ class FilmService:
         self.last_error: str | None = None
         self._action_lock = threading.RLock()
         self._done_client_ids: OrderedDict[str, None] = OrderedDict()
+        # Twins and own mean of the last computation, for predictions of single films (search).
+        self._model: tuple[str | None, TwinResult, float] | None = None
+        self._model_lock = threading.Lock()
 
     # --- infrastructure -------------------------------------------------------------------
     def data(self) -> ProcessedData | None:
@@ -364,6 +376,7 @@ class FilmService:
             self.repo.save_recommendations(stored, meta)
             self.repo.save_twins(self._twin_rows(data, ratings, result.twins, ml_map))
             self._items_cache = None
+            self._model = (str(meta["computed_at"]), result.twins, result.user_mean)
         if self.online and stored:
             self._run_in_background(
                 "availability", lambda: asyncio.run(self.refresh_availability(force=False))
@@ -782,6 +795,139 @@ class FilmService:
         self.recompute()
         result = self.recommendations(RecFilter(), limit=n)
         return list(result["items"])
+
+    # --- search with predictions -----------------------------------------------------------
+    def prediction_status(self) -> tuple[str, str | None]:
+        """("ok", None) if predictions are possible, otherwise a status and a German message."""
+        if self.data() is None:
+            return "no_data", NO_DATA_MESSAGE
+        count = self.repo.count_ratings()
+        needed = self.config.min_own_ratings
+        if count < needed:
+            return (
+                "too_few_ratings",
+                f"Für eine Vorhersage brauchst du mindestens {needed} Bewertungen. "
+                f"Bisher: {count}.",
+            )
+        return "ok", None
+
+    def _prediction_model(self) -> tuple[TwinResult, float]:
+        """Twins of the last computation; rebuilt from the current ratings after a restart."""
+        meta = self.repo.get_setting("recs_meta")
+        if meta is None:
+            self.recompute()
+            meta = self.repo.get_setting("recs_meta") or {}
+        key = meta.get("computed_at")
+        model = self._model
+        if model is not None and model[0] == key:
+            return model[1], model[2]
+        with self._model_lock:
+            model = self._model
+            if model is not None and model[0] == key:
+                return model[1], model[2]
+            data = self.require_data()
+            cols, vals = user_arrays(data, self.repo.ratings_for_cf())
+            user_mean = float(vals.mean()) if vals.size else data.global_mean
+            twins = compute_similarities(data.matrix, cols, vals, self.config)
+            self._model = (key, twins, user_mean)
+            return twins, user_mean
+
+    def warm_predictions(self) -> bool:
+        """Prepare the prediction model in the background (the search page calls this)."""
+        if self.prediction_status()[0] != "ok":
+            return False
+        return self._run_in_background("predictions", self._prediction_model)
+
+    def predict_films(self, films: Iterable[Film]) -> dict[int, dict[str, Any]]:
+        """Predicted note per film id (films without MovieLens id get no entry)."""
+        if self.prediction_status()[0] != "ok":
+            return {}
+        data = self.require_data()
+        index = data.movie_index
+        pairs = [
+            (f.id, index[f.movielens_id])
+            for f in films
+            if f.movielens_id is not None and f.movielens_id in index
+        ]
+        if not pairs:
+            return {}
+        twins, user_mean = self._prediction_model()
+        columns = np.array([c for _, c in pairs], dtype=np.int64)
+        pred = predict_all(data, twins, user_mean, self.config, columns)
+        scores = np.round(from_ml_array(pred.final_pred), 1)
+        means = from_ml_array(pred.twin_mean)
+        result: dict[int, dict[str, Any]] = {}
+        for i, (film_id, _) in enumerate(pairs):
+            support = int(pred.support[i])
+            score = float(scores[i])
+            if support > 0:
+                twin_mean = round(float(means[i]), 1)
+                reason = format_reason(support, twin_mean)
+            else:
+                twin_mean = None
+                reason = "Keine Zwillinge kennen den Film: Schätzung aus deinem Schnitt"
+            result[film_id] = {
+                "score": score,
+                "score_text": german_number(score),
+                "support": support,
+                "twin_mean": twin_mean,
+                "reason": reason,
+                "confident": support >= self.config.min_support,
+            }
+        return result
+
+    async def search(self, query: str, limit: int = 24) -> dict[str, Any]:
+        """Films matching `query` with predicted note and own rating.
+
+        Local titles (German, original, MovieLens) are searched in the database; online, TMDB
+        results come first because TMDB ranks by relevance and knows every German title.
+        """
+        q = query.strip()
+        status, message = self.prediction_status()
+        base: dict[str, Any] = {"query": q, "status": status, "message": message, "items": []}
+        if len(q) < 2:
+            return base
+        ordered: list[int] = []
+        if self.online:
+            try:
+                found = await self.search_tmdb(q)
+            except (ServiceError, TMDBError, httpx.HTTPError) as exc:
+                log.warning("TMDB-Suche fehlgeschlagen: %s", exc)
+                found = []
+            found = found[: limit // 2]
+            known = self.repo.film_ids_for_tmdb(r["tmdb_id"] for r in found)
+            for r in found:
+                film_id = known.get(r["tmdb_id"])
+                if film_id is None:
+                    film_id = self.repo.ensure_film(r["tmdb_id"], r["title"], r["year"])
+                ordered.append(film_id)
+        # The twin model may need seconds after a restart: keep the event loop free.
+        items = await asyncio.to_thread(self._search_items, q, ordered, limit)
+        return {**base, "items": items}
+
+    def _search_items(self, q: str, ordered: list[int], limit: int) -> list[dict[str, Any]]:
+        for film in self.repo.search_films(q, limit=limit):
+            if film.id not in ordered:
+                ordered.append(film.id)
+        ordered = ordered[:limit]
+        films = self.repo.get_films(ordered)
+        if self.online:
+            self._prefetch_metadata(ordered)
+        chosen = [films[f] for f in ordered if f in films]
+        predictions = self.predict_films(chosen)
+        ratings = self.repo.ratings_for_films(ordered)
+        items = []
+        for film in chosen:
+            card = self.film_card(film)
+            prediction = predictions.get(film.id)
+            card["prediction"] = prediction
+            card["own_score"] = ratings.get(film.id)
+            card["in_movielens"] = film.movielens_id is not None
+            if prediction is not None:
+                card["score_text"] = prediction["score_text"]
+                card["reason"] = prediction["reason"]
+            items.append(card)
+        return items
 
     # --- check ----------------------------------------------------------------------------
     def _titles(self, data: ProcessedData) -> tuple[list[str], list[int]]:

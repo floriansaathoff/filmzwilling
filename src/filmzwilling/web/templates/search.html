@@ -1,0 +1,22 @@
+{% extends "base.html" %}
+{% from "_macros.html" import icon %}
+{% block title %}Suchen{% endblock %}
+{% block content %}
+<section class="search-page" id="search-app" data-status="{{ status }}">
+  <div class="toolbar">
+    <h1 class="toolbar-title">Suchen</h1>
+    <span class="muted">Wie gut gefällt dir ein Film? Deine Zwillinge schätzen es.</span>
+  </div>
+  <form class="search-bar glass-pill" id="search-form" role="search" autocomplete="off">
+    {{ icon("search") }}
+    <label class="visually-hidden" for="search-input">Filmtitel</label>
+    <input type="search" id="search-input" name="q" value="{{ query }}" placeholder="Filmtitel suchen …" maxlength="200" enterkeyhint="search" spellcheck="false" data-pad-default>
+    <button type="button" class="icon-btn" id="search-keyboard" aria-expanded="false" aria-controls="osk" title="Bildschirmtastatur (A im Suchfeld am Controller)">{{ icon("keyboard") }}<span>Tastatur</span></button>
+  </form>
+  <div class="osk glass-panel" id="osk" role="group" aria-label="Bildschirmtastatur" hidden></div>
+  {% if message %}<p class="notice subtle" id="search-notice">{{ message }}{% if status == "too_few_ratings" %} <a href="/">Jetzt bewerten</a>{% endif %}</p>{% endif %}
+  <p class="muted meta-line" id="search-meta" aria-live="polite"></p>
+  <div class="grid" id="search-grid"></div>
+</section>
+{% endblock %}
+{% block scripts %}<script type="module" src="/static/js/search.js?v={{ version }}"></script>{% endblock %}
