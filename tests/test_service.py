@@ -360,11 +360,7 @@ def test_availability_also_fetches_missing_metadata(
     assert asyncio.run(svc.refresh_availability(limit=5, force=False)) == 0  # all fresh now
 
 
-def test_filter_fetches_availability_beyond_top_candidates(
-    tmp_path: Path, synthetic_data, synthetic_ds: SyntheticDataset
-) -> None:
-    """Only the top `provider_candidates` get offers after a recompute; a provider filter must
-    not silently drop every lower ranked film, it fetches their offers in the background."""
+def _tmdb_service(tmp_path: Path, synthetic_data, synthetic_ds, name: str, **config: int):
     import httpx
 
     from conftest import load_json, tmdb_fixture_handler
@@ -375,53 +371,49 @@ def test_filter_fetches_availability_beyond_top_candidates(
         payload = dict(template)
         payload.update({"id": int(tmdb_id), "title": f"Titel {int(tmdb_id)}", "runtime": 99})
         extra[f"/movie/{int(tmdb_id)}"] = payload
-    settings = Settings(data_dir=tmp_path / "filter", offline=False)
     svc = FilmService(
-        settings,
+        Settings(data_dir=tmp_path / name, offline=False),
         data=synthetic_data,
-        config=RecommenderConfig(provider_candidates=3),
+        config=RecommenderConfig(**config),
         transport=httpx.MockTransport(tmdb_fixture_handler(extra)),
     )
     svc.sync_movielens_films()
     rate_movielens(svc, synthetic_user_ratings(synthetic_ds, 0, n=40, seed=5))
-    svc.recompute()
-    svc.wait_for_background(timeout=60)
-    flt = RecFilter(providers=frozenset({8}), min_runtime=70)
-    first = svc.recommendations(flt, limit=500)
-    assert first["total"] <= 3
-    assert first["unchecked"] > 0
-    svc.wait_for_background(timeout=60)
-    second = svc.recommendations(flt, limit=500)
-    assert second["total"] > first["total"]
-    assert second["unchecked"] < first["unchecked"]
-    assert all(item["runtime"] == 99 for item in second["items"])
-    # Filters TMDB data is not needed for never trigger a fetch.
-    assert svc.recommendations(RecFilter(), limit=500)["unchecked"] == 0
+    return svc
 
 
-def test_filter_does_not_retry_films_unknown_to_tmdb(
+def test_recompute_loads_tmdb_data_for_all_recommendations(
     tmp_path: Path, synthetic_data, synthetic_ds: SyntheticDataset
 ) -> None:
-    import httpx
+    """Only the top `provider_candidates` get fresh offers on every recompute, but all other
+    recommendations get details and providers once in the background, so a filter such as
+    "Disney+, ab 70 Min." answers at once from the database."""
+    svc = _tmdb_service(tmp_path, synthetic_data, synthetic_ds, "all", provider_candidates=3)
+    count = svc.recompute()["count"]
+    assert count > 3
+    svc.wait_for_background(timeout=60)
+    svc._build_items()  # the background rebuild is throttled; take the fresh state
+    flt = RecFilter(providers=frozenset({8}), min_runtime=70)
+    result = svc.recommendations(flt, limit=500)
+    with_tmdb = sum(1 for i in svc.recommendation_items() if i.offers)
+    assert result["total"] == with_tmdb > count - 5  # all but films without a TMDB id
+    assert result["unchecked"] == 0
+    assert result["loading"] is False
+    assert all(item["runtime"] == 99 for item in result["items"])
+    assert asyncio.run(svc.backfill_availability()) == 0  # nothing left to load
 
-    from conftest import tmdb_fixture_handler
 
-    settings = Settings(data_dir=tmp_path / "missing", offline=False)
-    svc = FilmService(
-        settings,
-        data=synthetic_data,
-        config=RecommenderConfig(provider_candidates=1),
-        transport=httpx.MockTransport(tmdb_fixture_handler()),
-    )
+def test_unchecked_films_are_counted_not_fetched_per_request(
+    tmp_path: Path, synthetic_data, synthetic_ds: SyntheticDataset
+) -> None:
+    svc = FilmService(Settings(data_dir=tmp_path / "count", offline=True), data=synthetic_data)
     svc.sync_movielens_films()
     rate_movielens(svc, synthetic_user_ratings(synthetic_ds, 0, n=40, seed=5))
-    svc.recompute()
-    svc.wait_for_background(timeout=60)
-    flt = RecFilter(providers=frozenset({8}))
-    before = svc.recommendations(flt, limit=5000)["unchecked"]
-    for _ in range(50):
-        svc.wait_for_background(timeout=60)
-        result = svc.recommendations(flt, limit=5000)
-        if not result["loading"]:
-            break
-    assert result["unchecked"] == 0 < before
+    svc.recompute()  # offline: nothing is loaded, the counts come from the database alone
+    flt = RecFilter(providers=frozenset({8}), min_runtime=70)
+    result = svc.recommendations(flt, limit=500)
+    assert result["total"] == 0
+    unchecked = sum(not i.checked for i in svc.recommendation_items())
+    assert result["unchecked"] == unchecked > 0
+    assert result["loading"] is False
+    assert svc.recommendations(RecFilter(), limit=500)["unchecked"] == 0

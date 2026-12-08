@@ -359,34 +359,19 @@ oder „[4K UHD]“ werden vor der Suche entfernt. TMDB-Ergebnisse mit `media_ty
 
 ## Filter brauchen TMDB-Daten auch jenseits der Top 3000
 
-- **Nachladen beim Filtern.** Nach einer Neuberechnung lädt der Service Anbieter und Laufzeit
-  nur für die besten `provider_candidates` (3000) Empfehlungen. Mit vielen Zwillingen gibt es
-  aber Zehntausende Kandidaten; ein Filter wie „Disney+, Animation, ab 2015, ab 70 Min.“ fand
-  deshalb nichts, weil die passenden Filme weiter hinten lagen und ohne Anbieter und Laufzeit
-  still herausfielen. Jetzt sucht `recommendations()` die Filme, die alle übrigen Filter
-  erfüllen, aber noch nie bei TMDB abgefragt wurden, und lädt sie in Runden zu 200 im
-  Hintergrund (nur solange weniger Treffer als eine Seite da sind). Die Seite fragt alle 2,5 s
-  nach, rendert nur bei geänderten Treffern neu und behält den fokussierten Film, damit der
-  Controller nicht springt. Filme, die TMDB nicht kennt, merkt sich der Service bis zum Neustart.
-
-
-## Suche: schneller und mit Schätzung für Filme ohne MovieLens
-
-- **Alle Prognosen vorrechnen.** Für wenige Filme zu rechnen kostete fast so viel wie für alle
-  (das Auswählen der rund 80 000 Zwillingszeilen dominiert). Der Service hält deshalb nach jeder
-  Neuberechnung die Prognosen aller Filme; eine Suche schlägt nur nach. Mit echten Daten sank der
-  lokale Teil einer Suche von rund 200 auf rund 70 ms.
-- **TMDB gibt schnell auf.** Für die Suche zwei Versuche mit 5 s Timeout statt fünf mit 15 s,
-  danach nur lokale Treffer. Der Abgleich im Hintergrund behält die geduldigen Werte.
-- **Zwei Runden.** Die Seite fragt zuerst ohne TMDB (`/api/search?tmdb=0`, nur lokal und aus dem
-  Cache) und zeigt das sofort, dann mit TMDB. Hat der Controller schon eine Kachel fokussiert,
-  bleiben alle Kacheln an ihrem Platz und neue kommen ans Ende, damit nichts springt.
-- **Nachbarfilme für Filme ohne MovieLens.** Für solche Filme fragt die Suche TMDB nach
-  `recommendations` (bei zu wenigen Treffern zusätzlich `similar`), nimmt die ersten zehn, die in
-  MovieLens stehen, und mittelt dort die eigene Note oder sonst die Prognose der Zwillinge. Ab
-  sechs Nachbarn gilt der Wert als sicher, unter drei gibt es keinen. Geprüft mit Florians 272
-  Noten in 5-facher Kreuzvalidierung, mit MovieLens-Nachbarn (Kosinus über die Bewertungsspalten)
-  als Ersatz für TMDB, das in der Cloud nicht erreichbar war: Zwillinge MAE 0,96 und Spearman
-  0,46, Nachbarfilme knapp dahinter (MAE 1,02, Spearman 0,39), nur der eigene Schnitt
-  MAE 1,09 und Spearman um 0. Genre plus Filmdurchschnitt (Ridge-Regression) kam kaum über den
-  Schnitt (Spearman 0,12 bis 0,16) und wurde verworfen.
+- **Alles vorladen statt beim Filtern nachladen.** Nach einer Neuberechnung frischt der Service
+  wie bisher die Anbieter der besten `provider_candidates` (3000) auf und lädt danach im selben
+  Hintergrundjob Details und Anbieter für alle übrigen Empfehlungen, die noch nie bei TMDB
+  abgefragt wurden, in Runden zu 500, beste zuerst. Bei rund 40.000 Kandidaten und 20 Anfragen
+  pro Sekunde dauert das einmalig etwa eine halbe Stunde; danach beantwortet jeder Filter alles
+  aus der Datenbank. Die erste Version (PR 13) lud erst beim Filtern in Runden zu 200 nach; die
+  Seite fragte alle 2,5 s nach und Filme tröpfelten herein. Das war zu langsam.
+- **Schlanke Filterliste.** Die Liste für die Filter kommt aus einer einzigen SQL-Abfrage (nur
+  Jahr, Laufzeit, Genres, Anbieter, Note), die Karten mit Titel, Poster und Anbietern entstehen
+  nur für die angezeigte Seite. Vorher baute `recommendation_items` für alle 40.000 Filme volle
+  Karten (rund 3,4 s) und das nach jeder TMDB-Aktualisierung neu, auch nach dem Vorladen auf der
+  Bewerten-Seite. Jetzt rund 0,4 s, und nach TMDB-Updates wird höchstens alle 15 s im Hintergrund
+  neu gebaut, die Seite benutzt solange die alte Liste.
+- **Ehrlich zählen.** Passen Filme ohne TMDB-Daten zu allen übrigen Filtern, sagt die Seite, wie
+  viele es sind, statt sie still wegzulassen. Filme, die TMDB nicht kennt, merkt sich der Service
+  bis zum Neustart.

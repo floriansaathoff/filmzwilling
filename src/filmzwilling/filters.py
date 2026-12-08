@@ -24,6 +24,8 @@ class RecItem:
     offers: tuple[tuple[int, str], ...] = ()
     vote_average: float | None = None
     extra: dict[str, Any] = field(default_factory=dict, compare=False)
+    # False while TMDB details or providers were never fetched (runtime, offers unknown).
+    checked: bool = True
 
 
 @dataclass(frozen=True)

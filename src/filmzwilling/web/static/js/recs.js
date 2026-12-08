@@ -224,16 +224,7 @@ async function hideItem(item, node) {
   }
 }
 
-// While the server fetches TMDB data for further matching films (providers, runtime), the
-// grid is polled; it only re-renders when the hits change and keeps the focused tile, so a
-// controller user does not lose their place.
-const POLL_MS = 2500;
-const MAX_POLLS = 40;
 let loadToken = 0;
-let pollTimer = null;
-let polls = 0;
-let shownIds = "";
-let heroIds = "";
 
 function renderGrid(items) {
   const focused = grid.contains(document.activeElement) ? document.activeElement.closest(".tile") : null;
@@ -245,57 +236,44 @@ function renderGrid(items) {
   }
 }
 
-function emptyText(data) {
-  if (data.loading) return "Prüfe weitere passende Filme bei TMDB …";
-  if (data.unchecked) return `Keine Treffer. ${formatNumber(data.unchecked)} weitere Filme passen, haben aber noch keine Anbieterdaten.`;
-  return "Keine Treffer mit diesen Filtern.";
+// Films that match every other filter but have no TMDB data yet (the server loads it for all
+// recommendations in the background after each recompute).
+function uncheckedText(data) {
+  if (!data.unchecked) return "";
+  const n = formatNumber(data.unchecked);
+  return data.loading
+    ? `${n} weitere passende Filme bekommen gerade noch Anbieterdaten.`
+    : `${n} weitere passende Filme haben noch keine Anbieterdaten.`;
 }
 
-async function load({ poll = false } = {}) {
-  clearTimeout(pollTimer);
+async function load() {
   const token = ++loadToken;
-  if (!poll) polls = 0;
   const params = currentParams();
   const query = params.toString();
-  if (!poll) history.replaceState(null, "", query ? `?${query}` : location.pathname);
+  history.replaceState(null, "", query ? `?${query}` : location.pathname);
   try {
     const data = await getJSON(`/api/recommendations?${query}`);
     if (token !== loadToken) return;
     if (data.status !== "ok") {
       grid.replaceChildren(el("p", { class: "notice", text: data.message }));
       countBox.textContent = "";
-      shownIds = heroIds = "";
       setHero([]);
     } else {
-      const ids = data.items.map((i) => i.film_id).join(",");
-      if (!poll || ids !== shownIds) {
-        renderGrid(data.items);
-        shownIds = ids;
-      }
-      const top = data.items.slice(0, 5).map((i) => i.film_id).join(",");
-      if (!poll || top !== heroIds) {
-        setHero(data.items);
-        heroIds = top;
-      }
-      const count = data.total > data.items.length
+      renderGrid(data.items);
+      setHero(data.items);
+      countBox.textContent = data.total > data.items.length
         ? `${data.items.length} von ${data.total} passenden Filmen`
         : `${data.total} passende Filme`;
-      countBox.textContent = data.loading ? `${count} · suche weitere …` : count;
-      const empty = grid.querySelector(".empty-hint");
-      if (empty) empty.remove();
-      if (!data.items.length) grid.append(el("p", { class: "muted empty-hint", text: emptyText(data) }));
-      if (data.loading && polls < MAX_POLLS) {
-        polls += 1;
-        pollTimer = setTimeout(() => load({ poll: true }), POLL_MS);
-      }
+      const hint = uncheckedText(data);
+      if (!data.items.length) grid.append(el("p", { class: "muted", text: hint ? `Keine Treffer. ${hint}` : "Keine Treffer mit diesen Filtern." }));
+      else if (hint) grid.append(el("p", { class: "muted grid-hint", text: hint }));
     }
-    if (poll) return;
     const fresh = await getJSON(`/api/new-releases?${query}`);
     if (token !== loadToken) return;
     newGrid.replaceChildren(...tiles(fresh.items, { personalized: false }));
     if (!fresh.items.length) newGrid.append(el("p", { class: "muted", text: "Noch keine Neuerscheinungen geladen oder keine passenden." }));
   } catch (error) {
-    if (!poll) toast(error.message, "error");
+    toast(error.message, "error");
   }
 }
 

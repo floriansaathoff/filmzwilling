@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import math
 import re
@@ -31,6 +32,7 @@ from filmzwilling.filters import (
     item_matches,
     parse_filter,
 )
+from filmzwilling.genres import german_genres
 from filmzwilling.importers.common import ImportReport, ParseResult, store_events
 from filmzwilling.importers.generic_csv import parse_generic_csv
 from filmzwilling.importers.netflix import parse_netflix
@@ -100,9 +102,10 @@ NEIGHBOR_CONFIDENT = 6
 
 NO_DATA_MESSAGE = "MovieLens-Daten fehlen. Bitte zuerst 'filmzwilling setup' ausführen."
 OFFLINE_MESSAGE = "TMDB ist nicht verfügbar (Offline- oder Demo-Modus)."
-# Films per background round when a filter needs TMDB data that recommendations below the
-# top `provider_candidates` do not have yet (providers, runtime).
-FILTER_FETCH_BATCH = 200
+# Films per round when TMDB details and providers are loaded for all recommendations.
+BACKFILL_BATCH = 500
+# While TMDB data streams in, the filter list is rebuilt in the background at most this often.
+ITEMS_REBUILD_SECONDS = 15.0
 NOT_FOUND_NOTE = "Nicht in MovieLens gefunden."
 TMDB_MOVIE_URL = "https://www.themoviedb.org/movie/{}"
 CATEGORY_LABELS = {
@@ -184,6 +187,8 @@ class FilmService:
         self._thread_lock = threading.Lock()
         self._compute_lock = threading.Lock()
         self._items_cache: list[RecItem] | None = None
+        self._items_dirty = False
+        self._items_built_at = 0.0
         self._tmdb_missing: set[int] = set()
         self._title_index: tuple[list[str], list[int]] | None = None
         self._insights_cache: tuple[Any, dict[str, Any]] | None = None
@@ -419,7 +424,7 @@ class FilmService:
                 self._model = (str(meta["computed_at"]), result.predictions)
         if self.online and stored:
             self._run_in_background(
-                "availability", lambda: asyncio.run(self.refresh_availability(force=False))
+                "availability", lambda: asyncio.run(self._availability_after_recompute())
             )
         return {
             "count": len(stored),
@@ -500,48 +505,78 @@ class FilmService:
         return self._run_in_background("recompute", self.recompute)
 
     def recommendation_items(self) -> list[RecItem]:
+        """Lightweight filter rows for all recommendations (cards are built per page).
+
+        After TMDB updates the old list stays in use while a new one is built in the
+        background, so the page never waits for a rebuild."""
         cached = self._items_cache
-        if cached is not None:
-            return cached
-        recs = self.repo.load_recommendations()
-        films = self.repo.get_films(r.film_id for r in recs if r.film_id is not None)
-        offers = self.repo.all_offers()
+        if cached is None:
+            return self._build_items()
+        if self._items_dirty and time.monotonic() - self._items_built_at > ITEMS_REBUILD_SECONDS:
+            self._run_in_background("items", self._build_items)
+        return cached
+
+    def _build_items(self) -> list[RecItem]:
+        self._items_dirty = False
+        self._items_built_at = time.monotonic()
+        offers = self.repo.offer_pairs()
+        genre_cache: dict[tuple[str | None, str | None], tuple[str, ...]] = {}
         items: list[RecItem] = []
-        for rec in recs:
-            film = films.get(rec.film_id) if rec.film_id is not None else None
-            if film is None:
-                continue
-            film_offers = offers.get(film.id, [])
-            card = self.film_card(film)
-            card.update(
-                {
-                    "score": rec.score,
-                    "score_text": german_number(rec.score),
-                    "support": rec.support,
-                    "support_text": f"{rec.support} Zwilling" + ("" if rec.support == 1 else "e"),
-                    "twin_mean": rec.twin_mean,
-                    "reason": f"{rec.support} Zwilling{'' if rec.support == 1 else 'e'}, "
-                    f"im Schnitt {german_number(rec.twin_mean)}",
-                    "offers": [offer_dict(o) for o in film_offers],
-                    "personalized": True,
-                }
-            )
+        for row in self.repo.recommendation_rows():
+            film_id, score, support, twin_mean, year, runtime, tmdb_g, ml_g, vote, checked = row
+            key = (tmdb_g, ml_g)
+            genres = genre_cache.get(key)
+            if genres is None:
+                tmdb_list = json.loads(tmdb_g or "[]")
+                genres = tuple(tmdb_list or german_genres(json.loads(ml_g or "[]")))
+                genre_cache[key] = genres
             items.append(
                 RecItem(
-                    film_id=film.id,
-                    title=film.display_title,
-                    score=rec.score,
-                    support=rec.support,
-                    year=film.display_year,
-                    runtime=film.runtime,
-                    genres=tuple(film.display_genres),
-                    offers=tuple((o.provider_id, o.category) for o in film_offers),
-                    vote_average=film.vote_average,
-                    extra=card,
+                    film_id=film_id,
+                    title="",
+                    score=score,
+                    support=support,
+                    year=year,
+                    runtime=runtime,
+                    genres=genres,
+                    offers=offers.get(film_id, ()),
+                    vote_average=vote,
+                    extra={"twin_mean": twin_mean},
+                    checked=bool(checked),
                 )
             )
         self._items_cache = items
         return items
+
+    def _mark_items_dirty(self) -> None:
+        self._items_dirty = True
+
+    def _rec_cards(self, items: list[RecItem]) -> list[dict[str, Any]]:
+        ids = [i.film_id for i in items]
+        films = self.repo.get_films(ids)
+        offers = self.repo.film_offers(ids)
+        cards = []
+        for item in items:
+            film = films.get(item.film_id)
+            if film is None:
+                continue
+            support, twin_mean = item.support, float(item.extra.get("twin_mean") or 0.0)
+            twins_text = f"{support} Zwilling" + ("" if support == 1 else "e")
+            card = self.film_card(film)
+            card.update(
+                {
+                    "score": item.score,
+                    "score_text": german_number(item.score or 0.0),
+                    "support": support,
+                    "support_text": twins_text,
+                    "twin_mean": twin_mean,
+                    "reason": f"{twins_text}, im Schnitt {german_number(twin_mean)}",
+                    "offers": [offer_dict(o) for o in offers.get(film.id, [])],
+                    "personalized": True,
+                }
+            )
+            cards.append(card)
+        return cards
 
     def default_provider_ids(self) -> list[int]:
         settings = self.repo.get_user_settings()
@@ -589,37 +624,32 @@ class FilmService:
         excluded = self._excluded_film_ids()
         items = [i for i in self.recommendation_items() if i.film_id not in excluded]
         chosen = apply_filters(items, flt)
-        unchecked = self._unchecked_matches(items, flt) if len(chosen) < limit else []
-        loading = False
-        if unchecked and self.online:
-            batch = unchecked[:FILTER_FETCH_BATCH]
-            self._run_in_background(
-                "filter-availability", lambda: asyncio.run(self.fetch_availability(batch))
-            )
-            loading = self._running("filter-availability")
+        unchecked = self._unchecked_count(items, flt)
+        if self.online and any(
+            not i.checked and i.film_id not in self._tmdb_missing for i in items
+        ):
+            self.start_availability_backfill()
         return {
             **base,
             "status": "ok",
-            "items": [i.extra for i in chosen[:limit]],
+            "items": self._rec_cards(chosen[:limit]),
             "total": len(chosen),
             "computed_at": meta.get("computed_at"),
-            "unchecked": len(unchecked),
-            "loading": loading,
+            "unchecked": unchecked,
+            "loading": unchecked > 0 and self._running("availability"),
         }
 
-    def _unchecked_matches(self, items: list[RecItem], flt: RecFilter) -> list[int]:
-        """Recommendations that pass every filter except providers and runtime, but whose
-        TMDB data was never fetched, best score first. Availability is only fetched for the
-        top `provider_candidates` after a recompute, so without this a filter such as
-        "Disney+, animation" silently dropped every lower ranked film."""
+    def _unchecked_count(self, items: list[RecItem], flt: RecFilter) -> int:
+        """How many recommendations pass every filter except providers and runtime, but have
+        no TMDB data yet; the page says so instead of silently showing fewer films."""
         if flt.providers is None and flt.min_runtime is None and flt.max_runtime is None:
-            return []
+            return 0
         loose = replace(flt, providers=None, min_runtime=None, max_runtime=None)
-        candidates = [i.film_id for i in items if item_matches(i, loose)]
-        if not candidates:
-            return []
-        unchecked = set(self.repo.films_never_checked(candidates)) - self._tmdb_missing
-        return [f for f in candidates if f in unchecked]
+        return sum(
+            1
+            for i in items
+            if not i.checked and i.film_id not in self._tmdb_missing and item_matches(i, loose)
+        )
 
     def new_release_items(self, flt: RecFilter, *, limit: int = 60) -> list[dict[str, Any]]:
         ids = self.repo.list_new_releases()
@@ -1303,7 +1333,7 @@ class FilmService:
             details = await client.movies(tmdb_ids, force=force)
         for item in details.values():
             self._store_details(item)
-        self._items_cache = None
+        self._mark_items_dirty()
         return len(details)
 
     async def sync_queue_metadata(self, limit: int | None = None) -> int:
@@ -1359,8 +1389,35 @@ class FilmService:
                 # Unknown at TMDB: remember it, so the filters do not ask for it again.
                 self._tmdb_missing.add(film_id)
             self.repo.set_film_offers(film_id, offers or [])
-        self._items_cache = None
+        self._mark_items_dirty()
         return len(chosen)
+
+    def start_availability_backfill(self) -> bool:
+        """Load TMDB data for every recommendation in the background (no-op offline or while
+        it already runs)."""
+        if not self.online:
+            return False
+        return self._run_in_background(
+            "availability", lambda: asyncio.run(self.backfill_availability())
+        )
+
+    async def backfill_availability(self, batch: int = BACKFILL_BATCH) -> int:
+        """Details and providers for all recommendations never checked at TMDB, best first,
+        so every filter answers from the database at once. Runs after each recompute."""
+        excluded = self._excluded_film_ids()
+        todo = [
+            row[0]
+            for row in self.repo.recommendation_rows()
+            if not row[-1] and row[0] not in excluded and row[0] not in self._tmdb_missing
+        ]
+        done = 0
+        for start in range(0, len(todo), batch):
+            done += await self.fetch_availability(todo[start : start + batch])
+        return done
+
+    async def _availability_after_recompute(self) -> None:
+        await self.refresh_availability(force=False)
+        await self.backfill_availability()
 
     async def refresh_new_releases(self) -> int:
         providers = self.default_provider_ids()
