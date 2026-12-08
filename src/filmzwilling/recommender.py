@@ -66,12 +66,24 @@ def user_arrays(
 
 
 def predict_all(
-    data: ProcessedData, twins: TwinResult, user_mean: float, config: RecommenderConfig
+    data: ProcessedData,
+    twins: TwinResult,
+    user_mean: float,
+    config: RecommenderConfig,
+    columns: NDArray[np.int64] | None = None,
 ) -> Predictions:
-    """Predict every movie column from its k most similar twins (vectorised)."""
-    n_movies = data.n_movies
+    """Predict movie columns from their k most similar twins (vectorised).
+
+    Without `columns` every movie is predicted; otherwise only the given columns, in that order
+    (used by the search, which needs a few films and must not touch the whole matrix).
+    """
+    cols_sel = None if columns is None else np.asarray(columns, dtype=np.int64)
+    n_movies = data.n_movies if cols_sel is None else int(cols_sel.size)
     counts = data.movie_counts.astype(np.int64)
-    bias = np.where(counts > 0, data.movie_means.astype(np.float64) - data.global_mean, 0.0)
+    means = data.movie_means.astype(np.float64)
+    if cols_sel is not None:
+        counts, means = counts[cols_sel], means[cols_sel]
+    bias = np.where(counts > 0, means - data.global_mean, 0.0)
     prior = user_mean + bias
     support = np.zeros(n_movies, dtype=np.int64)
     raw_pred = np.full(n_movies, np.nan)
@@ -81,6 +93,8 @@ def predict_all(
 
     # Rows of the twins in similarity order; in CSC each column lists twins by rank.
     sub = data.matrix[twins.user_indices]
+    if cols_sel is not None:
+        sub = sub[:, cols_sel]
     csc = sparse.csc_matrix(sub)
     if not csc.has_sorted_indices:
         csc.sort_indices()

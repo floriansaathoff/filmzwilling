@@ -28,11 +28,13 @@ export function openSheet(item, { onRate, onHide } = {}) {
   closeSheet({ silent: true });
   play("open");
   opener = document.activeElement;
+  const rated = item.own_score !== undefined && item.own_score !== null;
   const backdrop = el("img", { alt: "" });
   const plot = el("p", { class: "spot-plot" });
   const trailerBtn = el("button", { type: "button", class: "btn-play", onclick: () => openTrailer(item) }, icon("play"), el("span", { text: "Trailer" }));
   const pills = [
-    item.score_text ? el("span", { class: "meta-pill" }, icon("twins"), `Match ${item.score_text}`) : null,
+    item.score_text ? el("span", { class: "meta-pill" }, icon("twins"), `${item.score_label || "Match"} ${item.score_text}`) : null,
+    item.own_score !== undefined && item.own_score !== null ? el("span", { class: "meta-pill pill-own" }, icon("check"), `Deine Note ${item.own_score}`) : null,
     item.year ? el("span", { class: "meta-pill" }, icon("movie"), String(item.year)) : null,
     item.runtime ? el("span", { class: "meta-pill" }, icon("clock"), `${Math.floor(item.runtime / 60)}h ${item.runtime % 60}m`) : null,
     item.vote_average ? el("span", { class: "meta-pill" }, icon("star"), formatNumber(item.vote_average)) : null,
@@ -55,9 +57,9 @@ export function openSheet(item, { onRate, onHide } = {}) {
           item.tmdb_url ? el("a", { class: "btn-round", href: item.tmdb_url, target: "_blank", rel: "noopener", title: "Auf TMDB öffnen", "aria-label": "Auf TMDB öffnen" }, icon("info")) : null))),
     el("div", { class: "sheet-body" },
       onRate
-        ? [el("h3", { text: "Schon gesehen? Bewerten:" }),
+        ? [el("h3", { text: rated ? "Deine Note ändern:" : "Schon gesehen? Bewerten:" }),
           el("div", { class: "sheet-rate", role: "group", "aria-label": "Note" },
-            Array.from({ length: 11 }, (_, n) => el("button", { type: "button", text: String(n), onclick: () => { closeSheet({ silent: true }); rateSound(n); onRate(n); } })))]
+            Array.from({ length: 11 }, (_, n) => el("button", { type: "button", text: String(n), class: rated && n === item.own_score ? "current" : null, "aria-pressed": rated ? String(n === item.own_score) : null, onclick: () => { closeSheet({ silent: true }); rateSound(n); onRate(n); } })))]
         : null,
       el("div", { class: "sheet-actions" },
         onHide ? el("button", { type: "button", class: "secondary", onclick: () => { closeSheet(); onHide(); } }, icon("block"), "Kein Interesse") : null,

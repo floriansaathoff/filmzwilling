@@ -199,6 +199,7 @@ const HELP = [
   ["LB / RB", "Vorherige / nächste Seite"],
   ["Start", "Filter öffnen/schließen; X setzt sie zurück"],
   ["Rechter Stick", "Scrollen"],
+  ["Suchen", "A im Suchfeld öffnet die Bildschirmtastatur · X löschen · Y Leerzeichen · Start fertig · B schließen"],
   ["Data Science", "Linker Stick drehen · rechter Stick zoomen · ←/→ nächster Punkt · ↑/↓ Gruppe · A Details · LT/RT Genre · Y Autodrehung · X Ansicht zurücksetzen · LB/RB Ansicht · Start Vollbild"],
   ["Im Trailer", "A Pause · ←/→ 10 s · LT/RT 30 s · ↑/↓ Lautstärke · X Ton · Y Vollbild · LB/RB Trailer wechseln · B schließen"],
   ["Select / View", "Diese Hilfe"],

@@ -1,0 +1,113 @@
+"""Film search with predicted notes (Suchen page)."""
+
+from __future__ import annotations
+
+import asyncio
+
+import numpy as np
+from fastapi.testclient import TestClient
+
+from conftest import rate_movielens
+from filmzwilling.movielens import ProcessedData
+from filmzwilling.recommender import predict_all
+from filmzwilling.service import FilmService
+from filmzwilling.similarity import compute_similarities
+from filmzwilling.web.app import create_app
+
+
+def test_predict_all_columns_match_full(
+    synthetic_data: ProcessedData, florian_ratings: dict[int, int], config
+) -> None:
+    from filmzwilling.recommender import user_arrays
+
+    cols, vals = user_arrays(synthetic_data, florian_ratings)
+    twins = compute_similarities(synthetic_data.matrix, cols, vals, config)
+    mean = float(vals.mean())
+    full = predict_all(synthetic_data, twins, mean, config)
+    pick = np.array([7, 0, 3, synthetic_data.n_movies - 1], dtype=np.int64)
+    part = predict_all(synthetic_data, twins, mean, config, pick)
+    np.testing.assert_allclose(part.final_pred, full.final_pred[pick])
+    np.testing.assert_array_equal(part.support, full.support[pick])
+    np.testing.assert_allclose(part.twin_mean, full.twin_mean[pick], equal_nan=True)
+
+
+def test_search_needs_ratings(service: FilmService) -> None:
+    result = asyncio.run(service.search("DE"))
+    assert result["status"] == "too_few_ratings"
+    assert "mindestens 30" in result["message"]
+    assert result["items"]
+    assert all(i["prediction"] is None for i in result["items"])
+    assert asyncio.run(service.search(" a "))["items"] == []
+
+
+def test_search_predictions_match_recommendations(
+    service: FilmService, florian_ratings: dict[int, int]
+) -> None:
+    rate_movielens(service, florian_ratings)
+    service.recompute()
+    recs = service.repo.load_recommendations()[:3]
+    for rec in recs:
+        film = service.repo.get_film(rec.film_id)
+        assert film is not None
+        result = asyncio.run(service.search(film.display_title))
+        assert result["status"] == "ok"
+        item = next(i for i in result["items"] if i["film_id"] == rec.film_id)
+        assert item["prediction"]["score"] == rec.score
+        assert item["prediction"]["support"] == rec.support
+        assert item["prediction"]["confident"] is True
+        assert item["own_score"] is None
+        assert item["score_text"] == item["prediction"]["score_text"]
+
+
+def test_search_rated_film_and_restart(
+    service: FilmService, florian_ratings: dict[int, int]
+) -> None:
+    rate_movielens(service, florian_ratings)
+    service.recompute()
+    movie_id, note = next(iter(florian_ratings.items()))
+    film_id = service.repo.film_id_for_movielens(movie_id)
+    film = service.repo.get_film(film_id)
+    first = asyncio.run(service.search(film.display_title))
+    item = next(i for i in first["items"] if i["film_id"] == film_id)
+    assert item["own_score"] == note
+    assert item["prediction"] is not None
+    # After a restart the model is rebuilt from the stored ratings with the same result.
+    fresh = FilmService(service.settings, repo=service.repo, data=service.data())
+    again = asyncio.run(fresh.search(film.display_title))
+    item2 = next(i for i in again["items"] if i["film_id"] == film_id)
+    assert item2["prediction"] == item["prediction"]
+
+
+def test_search_film_without_movielens(service: FilmService, florian_ratings) -> None:
+    rate_movielens(service, florian_ratings)
+    film_id = service.repo.ensure_film(99_999_999, "Ganz Neuer Film", 2026)
+    result = asyncio.run(service.search("ganz neuer"))
+    assert [i["film_id"] for i in result["items"]] == [film_id]
+    assert result["items"][0]["prediction"] is None
+    assert result["items"][0]["in_movielens"] is False
+
+
+def test_search_online_uses_tmdb(online_service: FilmService) -> None:
+    result = asyncio.run(online_service.search("Inception"))
+    assert result["items"]
+    first = result["items"][0]
+    assert first["tmdb_id"] == 27205
+    assert online_service.repo.film_id_for_tmdb(27205) == first["film_id"]
+
+
+def test_search_api(service: FilmService, florian_ratings: dict[int, int]) -> None:
+    client = TestClient(create_app(service))
+    page = client.get("/suche", params={"q": "Film"})
+    assert page.status_code == 200
+    assert 'id="search-input"' in page.text
+    assert 'href="/suche"' in page.text
+    assert client.get("/api/search", params={"q": "x" * 201}).status_code == 422
+    rate_movielens(service, florian_ratings)
+    service.recompute()
+    body = client.get("/api/search", params={"q": "DE", "limit": 5}).json()
+    assert body["status"] == "ok"
+    assert len(body["items"]) == 5
+    target = next(i for i in body["items"] if i["own_score"] is None)
+    assert client.put(f"/api/ratings/{target['film_id']}", json={"score": 9}).status_code == 200
+    again = client.get("/api/search", params={"q": target["title"]}).json()
+    assert next(i for i in again["items"] if i["film_id"] == target["film_id"])["own_score"] == 9
