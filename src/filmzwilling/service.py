@@ -78,6 +78,7 @@ from filmzwilling.scale import (
     validate_note,
 )
 from filmzwilling.similarity import compute_similarities
+from filmzwilling.themes import FilmText, ThemeQuery
 from filmzwilling.tmdb import (
     RELATED_KINDS,
     MovieDetails,
@@ -85,6 +86,7 @@ from filmzwilling.tmdb import (
     TMDBClient,
     TMDBError,
     Video,
+    keywords_key,
     parse_movie,
     parse_videos,
     poster_url,
@@ -104,6 +106,10 @@ NO_DATA_MESSAGE = "MovieLens-Daten fehlen. Bitte zuerst 'filmzwilling setup' aus
 OFFLINE_MESSAGE = "TMDB ist nicht verfügbar (Offline- oder Demo-Modus)."
 # Films per round when TMDB details and providers are loaded for all recommendations.
 BACKFILL_BATCH = 500
+# Same for the films of the twins; small, so the twin someone looks at gets its turn quickly.
+TWIN_BATCH = 100
+# After a TMDB failure the twin films are not asked for again on every page view.
+TWIN_RETRY_SECONDS = 300.0
 # While TMDB data streams in, the filter list is rebuilt in the background at most this often.
 ITEMS_REBUILD_SECONDS = 15.0
 NOT_FOUND_NOTE = "Nicht in MovieLens gefunden."
@@ -190,6 +196,8 @@ class FilmService:
         self._items_dirty = False
         self._items_built_at = 0.0
         self._tmdb_missing: set[int] = set()
+        self._twin_first: int | None = None
+        self._twin_failed_at: float | None = None
         self._title_index: tuple[list[str], list[int]] | None = None
         self._insights_cache: tuple[Any, dict[str, Any]] | None = None
         self.last_error: str | None = None
@@ -422,6 +430,7 @@ class FilmService:
             self._items_cache = None
             if result.predictions is not None:
                 self._model = (str(meta["computed_at"]), result.predictions)
+        self.start_twin_backfill()
         if self.online and stored:
             self._run_in_background(
                 "availability", lambda: asyncio.run(self._availability_after_recompute())
@@ -712,12 +721,18 @@ class FilmService:
         min_score: float | None = None,
         min_runtime: int | None = None,
         max_runtime: int | None = None,
+        providers: list[int] | None = None,
+        rent_buy: bool = False,
+        theme: str | None = None,
     ) -> dict[str, Any] | None:
         """All MovieLens ratings of one twin (paged), with your own note where you have one.
 
         sort: "score" (best first), "low" (worst first), "title". show: "all", "common" (films
         you rated too), "new" (films you have not rated). genres (any of them), year_from,
-        year_to and min_score (the twin's note) narrow the list further.
+        year_to and min_score (the twin's note) narrow the list further, as do providers (any
+        of them, rent_buy also counts rental and purchase) and theme ("Weihnachtsfilme").
+
+        `waiting` counts films whose TMDB data for these filters is not loaded yet.
         """
         twin = next((t for t in self.repo.load_twins() if t.rank == rank), None)
         data = self.data()
@@ -745,30 +760,25 @@ class FilmService:
         if min_score is not None:
             sel = sel[notes[sel] >= min_score - 1e-9]
         ml_map = self.repo.movielens_film_map()
-        ranges = (year_from, year_to, min_runtime, max_runtime)
-        if genres or any(v is not None for v in ranges):
-            wanted = set(genres or [])
+        flt = RecFilter(
+            providers=frozenset(providers) if providers else None,
+            include_rent_buy=rent_buy,
+            genres=tuple(genres or ()),
+            year_from=year_from,
+            year_to=year_to,
+            min_runtime=min_runtime,
+            max_runtime=max_runtime,
+        )
+        theme_query = ThemeQuery(theme or "")
+        # Start first: a film that arrives in the meantime is then not counted as waiting.
+        self.start_twin_backfill(first=rank)
+        waiting = 0
+        if flt != RecFilter() or theme_query:
             ids = {int(i): ml_map.get(int(movie_ids[i])) for i in sel}
-            films_all = self.repo.get_films(f for f in ids.values() if f is not None)
-
-            def keep(i: int) -> bool:
-                film_id = ids[i]
-                film = films_all.get(film_id) if film_id is not None else None
-                if film is None:
-                    return False
-                year = film.display_year
-                if year_from is not None and (year is None or year < year_from):
-                    return False
-                if year_to is not None and (year is None or year > year_to):
-                    return False
-                runtime = film.runtime
-                if min_runtime is not None and (runtime is None or runtime < min_runtime):
-                    return False
-                if max_runtime is not None and (runtime is None or runtime > max_runtime):
-                    return False
-                return not wanted or bool(wanted & set(film.display_genres))
-
-            sel = np.array([i for i in sel if keep(int(i))], dtype=np.int64)
+            kept, waiting = self._filter_twin_films(
+                [f for f in ids.values() if f is not None], flt, theme_query
+            )
+            sel = np.array([i for i in sel if ids[int(i)] in kept], dtype=np.int64)
         if sort == "title":
             order = sel[np.argsort(titles[sel].astype(str), kind="stable")]
         elif sort == "low":
@@ -778,6 +788,7 @@ class FilmService:
         page = order[offset : offset + limit]
         page_films = [ml_map.get(int(movie_ids[i])) for i in page]
         films = self.repo.get_films(f for f in page_films if f is not None)
+        offers = self.repo.film_offers(films)
         items = []
         for i, film_id in zip(page, page_films, strict=True):
             film = films.get(film_id) if film_id is not None else None
@@ -787,9 +798,8 @@ class FilmService:
             card["their_score"] = round(float(notes[i]), 1)
             card["their_score_text"] = german_number(float(notes[i]), 1)
             card["your_score"] = own.get(int(movie_ids[i]))
+            card["offers"] = [offer_dict(o) for o in offers.get(film.id, [])]
             items.append(card)
-        if self.online:
-            self._prefetch_metadata([c["film_id"] for c in items])
         histogram = np.bincount(np.rint(notes).astype(np.int64), minlength=11)[:11]
         their_common = notes[common]
         yours_common = np.array([own[int(m)] for m in movie_ids[common]], dtype=np.float64)
@@ -810,9 +820,66 @@ class FilmService:
             "sort": sort,
             "show": show,
             "total": len(sel),
+            "waiting": waiting,
+            "loading": waiting > 0 and self._running("twins"),
             "offset": offset,
             "items": items,
         }
+
+    def _filter_twin_films(
+        self, film_ids: list[int], flt: RecFilter, theme: ThemeQuery
+    ) -> tuple[set[int], int]:
+        """Films that pass the filter and the theme, and how many could still join them once
+        their TMDB data is loaded."""
+        films = self.repo.get_films(film_ids)
+        offers = self.repo.film_offers(film_ids) if flt.providers is not None else {}
+        unchecked: set[int] = set()
+        if self.online:
+            unchecked = set(self.repo.films_never_checked(film_ids)) - self._tmdb_missing
+        loose = replace(flt, providers=None, min_runtime=None, max_runtime=None)
+        needs_tmdb = loose != flt
+        candidates: dict[int, bool] = {}
+        for film in films.values():
+            item = RecItem(
+                film_id=film.id,
+                title=film.display_title,
+                score=None,
+                support=0,
+                year=film.display_year,
+                runtime=film.runtime,
+                genres=tuple(film.display_genres),
+                offers=tuple((o.provider_id, o.category) for o in offers.get(film.id, [])),
+            )
+            if item_matches(item, flt, personalized=False):
+                candidates[film.id] = True
+            elif needs_tmdb and film.id in unchecked and item_matches(item, loose):
+                candidates[film.id] = False
+        if not theme:
+            kept = {f for f, passed in candidates.items() if passed}
+            return kept, len(candidates) - len(kept)
+        chosen = [films[f] for f in candidates]
+        tmdb_ids = [f.tmdb_id for f in chosen if f.tmdb_id is not None]
+        cached = self.repo.cache_payloads(
+            [keywords_key(t) for t in tmdb_ids] + [f"movie:{t}" for t in tmdb_ids]
+        )
+        kept, waiting = set(), 0
+        for film in chosen:
+            keywords = cached.get(keywords_key(film.tmdb_id or 0))
+            text = FilmText(
+                title=film.display_title,
+                original_title=film.original_title or clean_ml_title(film.ml_title or ""),
+                overview=str((cached.get(f"movie:{film.tmdb_id}") or {}).get("overview") or ""),
+                genres=film.display_genres,
+                keywords=(keywords or {}).get("names") or (),
+            )
+            if theme.matches(text):
+                if candidates[film.id]:
+                    kept.add(film.id)
+                else:
+                    waiting += 1
+            elif self.online and film.tmdb_id is not None and keywords is None:
+                waiting += 1
+        return kept, waiting
 
     def insights(self) -> dict[str, Any]:
         """Data for the data-science page (cached until ratings or recommendations change)."""
@@ -1414,6 +1481,85 @@ class FilmService:
         for start in range(0, len(todo), batch):
             done += await self.fetch_availability(todo[start : start + batch])
         return done
+
+    # --- films of the twins ---------------------------------------------------------------
+    def _twin_film_ids(self, twin: StoredTwin, ml_map: dict[int, int]) -> list[int]:
+        data = self.require_data()
+        hits = np.flatnonzero(data.user_ids == twin.ml_user_id)
+        if not hits.size:
+            return []
+        start, end = data.matrix.indptr[hits[0]], data.matrix.indptr[hits[0] + 1]
+        movie_ids = data.movie_ids[data.matrix.indices[start:end]]
+        return [ml_map[int(m)] for m in movie_ids if int(m) in ml_map]
+
+    def _films_without_keywords(self, film_ids: list[int]) -> list[int]:
+        """TMDB ids of the films whose keywords were never fetched."""
+        films = self.repo.get_films(film_ids)
+        tmdb_ids = [films[f].tmdb_id for f in film_ids if f in films]
+        known = self.repo.cache_payloads(keywords_key(t) for t in tmdb_ids if t is not None)
+        return [t for t in tmdb_ids if t is not None and keywords_key(t) not in known]
+
+    def _twin_films_pending(self, film_ids: list[int]) -> bool:
+        stale = {
+            *self.repo.films_never_checked(film_ids),
+            *self.repo.films_missing_offers(film_ids),
+        }
+        return bool(stale - self._tmdb_missing) or bool(self._films_without_keywords(film_ids))
+
+    def start_twin_backfill(self, first: int | None = None) -> bool:
+        """Load details, providers and keywords for the films of all twins in the background.
+
+        The 20 twins share about 2000 films, so this takes a few minutes once. `first` is the
+        rank of the twin someone looks at: its films come next, also while the job runs.
+        """
+        if not self.online or self.data() is None:
+            return False
+        if first is not None:
+            self._twin_first = first
+        failed = self._twin_failed_at
+        if self._running("twins") or (
+            failed is not None and time.monotonic() - failed < TWIN_RETRY_SECONDS
+        ):
+            return False
+        twins = self.repo.load_twins()
+        ml_map = self.repo.movielens_film_map()
+        ids = [f for t in twins for f in self._twin_film_ids(t, ml_map)]
+        if not self._twin_films_pending(ids):
+            return False
+
+        def run() -> None:
+            try:
+                asyncio.run(self.backfill_twins())
+                self._twin_failed_at = None
+            except (TMDBError, httpx.HTTPError) as exc:
+                self._twin_failed_at = time.monotonic()
+                log.warning("Daten der Zwillings-Filme nicht geladen: %s", exc)
+
+        return self._run_in_background("twins", run)
+
+    async def backfill_twins(self, batch: int = TWIN_BATCH) -> int:
+        """Fetch what is missing for the twins' films; returns how many films were looked at."""
+        ml_map = self.repo.movielens_film_map()
+        todo: dict[int, list[int]] = {}
+        for twin in self.repo.load_twins():
+            todo[twin.rank] = self._twin_film_ids(twin, ml_map)
+        seen: set[int] = set()
+        while todo:
+            rank = self._twin_first if self._twin_first in todo else next(iter(todo))
+            assert rank is not None
+            rest = [f for f in todo[rank] if f not in seen]
+            chunk = rest[:batch]
+            if len(rest) <= batch:
+                del todo[rank]
+            if not chunk:
+                continue
+            seen.update(chunk)
+            await self.fetch_availability(chunk)
+            missing = self._films_without_keywords(chunk)
+            if missing:
+                async with self._client() as client:
+                    await asyncio.gather(*(client.keywords(t) for t in missing))
+        return len(seen)
 
     async def _availability_after_recompute(self) -> None:
         await self.refresh_availability(force=False)

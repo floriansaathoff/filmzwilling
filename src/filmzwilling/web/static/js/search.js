@@ -1,27 +1,16 @@
 // "Suchen": any film with the note the twins predict, rate it right there. The on-screen
 // keyboard makes the text input work with a controller (A on the field opens it).
 import { el, getJSON, putJSON, toast } from "./api.js";
-import { applyKey, KEY_ROWS, PAD_KEYS, SPECIAL_KEYS } from "./keyboard.js";
+import { padFocus, setupKeyboard } from "./osk.js";
 import { openTrailer } from "./player.js";
 import { openSheet } from "./sheet.js";
-import { play } from "./sfx.js";
 import { icon, setAmbient } from "./ui.js";
 
 const form = document.getElementById("search-form");
 const input = document.getElementById("search-input");
 const grid = document.getElementById("search-grid");
 const meta = document.getElementById("search-meta");
-const osk = document.getElementById("osk");
-const oskToggle = document.getElementById("search-keyboard");
 const tileItems = new WeakMap();
-const SPECIAL_ICONS = { space: null, backspace: "backspace", clear: "close", done: "check" };
-const PAD_HINTS = { backspace: "X", space: "Y", done: "Start" };
-
-function padFocus(node) {
-  document.querySelectorAll(".pad-focus").forEach((n) => n.classList.remove("pad-focus"));
-  node.focus({ preventScroll: true });
-  if (document.body.classList.contains("pad-mode")) node.classList.add("pad-focus");
-}
 
 let timer = null;
 
@@ -189,80 +178,17 @@ document.addEventListener("fz:pad", (event) => {
 });
 
 // --- on-screen keyboard ----------------------------------------------------------------
-function keyButton(key, label, extra = {}) {
-  const iconName = SPECIAL_ICONS[key];
-  return el("button", { type: "button", class: `osk-key${label.length > 1 ? " wide" : ""}`, dataset: { key }, "aria-label": label, ...extra },
-    iconName ? icon(iconName) : null,
-    el("span", { text: label }),
-    PAD_HINTS[key] ? el("kbd", { class: "pad", text: PAD_HINTS[key] }) : null);
-}
-
-osk.append(
-  ...KEY_ROWS.map((row) => el("div", { class: "osk-row" }, row.map((k) => keyButton(k, k)))),
-  el("div", { class: "osk-row osk-special" }, SPECIAL_KEYS.map(([key, label]) => keyButton(key, label, key === "done" ? { "data-pad-default": true } : {}))),
-);
-// Pressing a key must not move the focus away from the key (the pad keeps typing there).
-osk.addEventListener("mousedown", (e) => e.preventDefault());
-osk.addEventListener("click", (e) => {
-  const button = e.target.closest(".osk-key");
-  if (button) press(button.dataset.key);
-});
-
-function press(key) {
-  const { value, done } = applyKey(input.value, key);
-  if (value !== input.value) {
-    input.value = value;
-    scheduleSearch(450);
-  }
-  play(key === "backspace" || key === "clear" ? "back" : "toggle");
-  if (done) closeKeyboard({ toResults: true });
-}
-
-function openKeyboard() {
-  if (!osk.hidden) return;
-  osk.hidden = false;
-  oskToggle.setAttribute("aria-expanded", "true");
-  play("open");
-  padFocus(osk.querySelector('[data-key="A"]'));
-  osk.scrollIntoView({ block: "nearest", behavior: "smooth" });
-}
-
-function closeKeyboard({ toResults = false } = {}) {
-  if (osk.hidden) return;
-  osk.hidden = true;
-  oskToggle.setAttribute("aria-expanded", "false");
-  play("close");
-  if (toResults) {
+setupKeyboard({
+  input,
+  osk: document.getElementById("osk"),
+  toggle: document.getElementById("search-keyboard"),
+  onType: () => scheduleSearch(450),
+  onDone: () => {
     // The search for the last typed letters may still be running: focus its first hit then.
     focusResults = true;
     search();
-  } else {
-    scheduleSearch(0);
-    padFocus(input);
-  }
-}
-
-oskToggle.addEventListener("click", () => (osk.hidden ? openKeyboard() : closeKeyboard()));
-
-document.addEventListener("fz:pad", (event) => {
-  const { button } = event.detail;
-  if (document.querySelector(".sheet-layer")) return;
-  const active = document.activeElement;
-  if (osk.hidden) {
-    // A on the search field opens the keyboard instead of the (invisible) system keyboard.
-    if (active === input && button === "a") {
-      event.preventDefault();
-      openKeyboard();
-    }
-    return;
-  }
-  if (PAD_KEYS[button]) {
-    event.preventDefault();
-    press(PAD_KEYS[button]);
-  } else if (button === "b") {
-    event.preventDefault();
-    closeKeyboard();
-  }
+  },
+  onCancel: () => scheduleSearch(0),
 });
 
 if (input.value.trim()) search();

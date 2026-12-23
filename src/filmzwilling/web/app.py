@@ -29,6 +29,7 @@ from filmzwilling.security import (
     verify_password,
 )
 from filmzwilling.service import FilmService, ServiceError, TMDBUnavailableError
+from filmzwilling.themes import SUGGESTIONS
 from filmzwilling.tmdb import TMDBError, poster_url
 
 HERE = Path(__file__).parent
@@ -248,14 +249,22 @@ def create_app(service: FilmService, limiter: LoginLimiter | None = None) -> Fas
     def rate_page(request: Request) -> HTMLResponse:
         return page(request, "rate.html", "rate", progress=service.progress().as_dict())
 
-    @app.get("/empfehlungen", response_class=HTMLResponse)
-    def recs_page(request: Request) -> HTMLResponse:
-        count = repo.count_ratings()
+    def provider_chips() -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+        """Filter chips: my providers and all others."""
         defaults = set(service.default_provider_ids())
-        providers = [
+        chips = [
             {"id": p.provider_id, "name": p.name, "logo_url": poster_url(p.logo_path, "w92")}
             for p in repo.list_providers()
         ]
+        return (
+            [c for c in chips if c["id"] in defaults],
+            [c for c in chips if c["id"] not in defaults],
+        )
+
+    @app.get("/empfehlungen", response_class=HTMLResponse)
+    def recs_page(request: Request) -> HTMLResponse:
+        count = repo.count_ratings()
+        mine, others = provider_chips()
         return page(
             request,
             "recommendations.html",
@@ -263,9 +272,9 @@ def create_app(service: FilmService, limiter: LoginLimiter | None = None) -> Fas
             rating_count=count,
             min_ratings=service.config.min_own_ratings,
             has_data=service.data() is not None,
-            my_providers=[p for p in providers if p["id"] in defaults],
-            other_providers=[p for p in providers if p["id"] not in defaults],
-            default_providers=sorted(defaults),
+            my_providers=mine,
+            other_providers=others,
+            default_providers=sorted(service.default_provider_ids()),
             genres=repo.genres(),
             excluded_genres=repo.get_user_settings().excluded_genres,
             meta=repo.get_setting("recs_meta"),
@@ -302,7 +311,17 @@ def create_app(service: FilmService, limiter: LoginLimiter | None = None) -> Fas
         detail = service.twin_detail(rank, limit=0)
         if detail is None:
             raise not_found("Zwilling nicht gefunden")
-        return page(request, "twin.html", "twins", twin=detail, genres=repo.genres())
+        mine, others = provider_chips()
+        return page(
+            request,
+            "twin.html",
+            "twins",
+            twin=detail,
+            genres=repo.genres(),
+            my_providers=mine,
+            other_providers=others,
+            themes=SUGGESTIONS,
+        )
 
     @app.get("/einstellungen", response_class=HTMLResponse)
     def settings_page(request: Request) -> HTMLResponse:
@@ -480,6 +499,9 @@ def create_app(service: FilmService, limiter: LoginLimiter | None = None) -> Fas
         min_score: Annotated[float | None, Query(ge=0, le=10)] = None,
         min_runtime: Annotated[int | None, Query(ge=0, le=1000)] = None,
         max_runtime: Annotated[int | None, Query(ge=0, le=1000)] = None,
+        providers: Annotated[str | None, Query(pattern=r"^[0-9,]*$", max_length=2000)] = None,
+        rent_buy: bool = False,
+        theme: Annotated[str | None, Query(max_length=200)] = None,
     ) -> dict[str, Any]:
         detail = service.twin_detail(
             rank,
@@ -493,6 +515,9 @@ def create_app(service: FilmService, limiter: LoginLimiter | None = None) -> Fas
             min_score=min_score,
             min_runtime=min_runtime,
             max_runtime=max_runtime,
+            providers=[int(p) for p in (providers or "").split(",") if p],
+            rent_buy=rent_buy,
+            theme=theme,
         )
         if detail is None:
             raise not_found("Zwilling nicht gefunden")

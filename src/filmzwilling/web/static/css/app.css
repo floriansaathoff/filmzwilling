@@ -595,6 +595,11 @@ body.player-open .toast { bottom: 8.5rem; }
 .histogram small { font-size: 0.7rem; color: var(--muted); }
 .twin-toolbar { gap: 10px 14px; }
 .tile-yours { position: absolute; top: 8px; right: 8px; background: rgb(var(--abyss-accent)); color: #121212; border-radius: 8px; padding: 2px 8px; font-weight: 700; font-size: 0.85rem; }
+.theme-chips { display: flex; gap: 8px; overflow-x: auto; scrollbar-width: none; margin: 0 -8px 1.2rem; padding: 8px; }
+.theme-chips::-webkit-scrollbar { display: none; }
+.theme-chips .chip-face { flex: none; cursor: pointer; font-size: inherit; }
+.theme-chips .chip-face:hover { background: rgba(255, 255, 255, 0.14); color: var(--text); box-shadow: none; }
+.theme-chips .chip-face[aria-pressed="true"] { background: rgb(var(--abyss-accent)); color: #121212; border-color: transparent; }
 .load-more { display: flex; justify-content: center; margin: 2rem 0 0; }
 .load-more button { min-height: 52px; padding: 0 2rem; }
 @media (max-width: 760px) {

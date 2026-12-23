@@ -17,6 +17,7 @@ PLAYER_SCRIPT = Path(__file__).parent / "e2e" / "player_pad.mjs"
 DATA_SCIENCE_SCRIPT = Path(__file__).parent / "e2e" / "datascience_pad.mjs"
 PHONE_SCRIPT = Path(__file__).parent / "e2e" / "phone_layout.mjs"
 SEARCH_SCRIPT = Path(__file__).parent / "e2e" / "search_pad.mjs"
+TWIN_SCRIPT = Path(__file__).parent / "e2e" / "twin_filters.mjs"
 
 
 def playwright_available() -> bool:
@@ -99,3 +100,9 @@ def test_search_with_controller_and_phone(tmp_path: Path) -> None:
     if not playwright_available():
         pytest.skip("Playwright für Node ist nicht installiert")
     run_against_demo(tmp_path, SEARCH_SCRIPT)
+
+
+def test_twin_filters_with_controller_and_phone(tmp_path: Path) -> None:
+    if not playwright_available():
+        pytest.skip("Playwright für Node ist nicht installiert")
+    run_against_demo(tmp_path, TWIN_SCRIPT)

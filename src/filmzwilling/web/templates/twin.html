@@ -36,7 +36,36 @@
     <div class="head-actions"><button type="button" class="icon-btn" id="toggle-filters" aria-expanded="false" aria-controls="filters" title="Filter (Start am Controller)">{{ icon("tune") }}<span>Filter</span> <kbd class="pad">Start</kbd></button></div>
   </form>
 
+  <form class="search-bar glass-pill" id="theme-form" role="search" autocomplete="off">
+    {{ icon("search") }}
+    <label class="visually-hidden" for="theme-input">Thema</label>
+    <input type="search" id="theme-input" placeholder="Thema, z. B. Weihnachtsfilme …" maxlength="200" enterkeyhint="search" spellcheck="false">
+    <button type="button" class="icon-btn" id="theme-keyboard" aria-expanded="false" aria-controls="osk" title="Bildschirmtastatur (A im Suchfeld am Controller)">{{ icon("keyboard") }}<span>Tastatur</span></button>
+  </form>
+  <div class="osk glass-panel" id="osk" role="group" aria-label="Bildschirmtastatur" hidden></div>
+  <div class="theme-chips" id="theme-chips" role="group" aria-label="Themen">
+    {% for t in themes %}<button type="button" class="chip-face" data-theme="{{ t }}" aria-pressed="false">{{ t }}</button>{% endfor %}
+  </div>
+
   <form class="filters glass-panel" id="filters" hidden>
+    {% if my_providers or other_providers %}
+    <section class="filter-section">
+      <h3>Anbieter</h3>
+      <div class="chip-row">
+        {% if my_providers %}{{ chip("providers_mine", "1", "Alle meine Anbieter", id="providers-mine") }}{% endif %}
+        {% for p in my_providers %}{{ chip("providers", p.id, p.name, p.logo_url) }}{% endfor %}
+      </div>
+      {% if other_providers %}
+      <details class="more-providers">
+        <summary class="chip-face">Weitere Anbieter ({{ other_providers | length }})</summary>
+        <div class="chip-row">
+          {% for p in other_providers %}{{ chip("providers", p.id, p.name, p.logo_url) }}{% endfor %}
+        </div>
+      </details>
+      {% endif %}
+      <div class="chip-row">{{ chip("rent_buy", "1", "Leihen und Kaufen zeigen") }}</div>
+    </section>
+    {% endif %}
     <section class="filter-section">
       <h3>Genres</h3>
       <div class="chip-row">{% for g in genres %}{{ chip("genres", g, g) }}{% endfor %}</div>
@@ -57,6 +86,7 @@
     </div>
   </form>
 
+  <p class="muted meta-line" id="twin-hint" aria-live="polite" hidden></p>
   <div class="grid" id="twin-grid" aria-live="polite"></div>
   <div class="load-more"><button type="button" class="secondary" id="twin-more" hidden>Mehr laden</button></div>
 </section>

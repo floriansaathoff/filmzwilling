@@ -1,6 +1,6 @@
 // Shared UI pieces for the Abyss design: icons, ambient background, film media (backdrop, plot,
 // trailers) with a small cache.
-import { getJSON } from "./api.js";
+import { el, getJSON } from "./api.js";
 
 const SVG = "http://www.w3.org/2000/svg";
 
@@ -69,4 +69,22 @@ export function preloadImage(url) {
   const img = new Image();
   img.decoding = "async";
   img.src = url;
+}
+
+/** Provider logos on a poster (rental and purchase only with showPaid). */
+export function offersNode(item, showPaid) {
+  const wanted = (item.offers || []).filter((o) => showPaid || !["rent", "buy"].includes(o.category));
+  const seen = new Set();
+  return el(
+    "div",
+    { class: "offers" },
+    wanted
+      .filter((o) => !seen.has(o.provider_id) && seen.add(o.provider_id))
+      .slice(0, 4)
+      .map((o) =>
+        o.logo_url
+          ? el("img", { src: o.logo_url, alt: o.name, title: `${o.name} (${o.category_label})`, loading: "lazy" })
+          : el("span", { class: "offer-name", title: o.category_label, text: o.name }),
+      ),
+  );
 }

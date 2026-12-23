@@ -25,6 +25,7 @@ PROVIDER_TTL = timedelta(days=7)
 SEARCH_TTL = timedelta(days=30)
 VIDEO_TTL = timedelta(days=14)
 RELATED_TTL = timedelta(days=30)
+KEYWORD_TTL = timedelta(days=180)
 RELATED_KINDS = ("recommendations", "similar")
 VIDEO_LANGUAGES = "de,en,null"
 LANGUAGE = "de-DE"
@@ -108,6 +109,11 @@ class MovieDetails:
     @property
     def year(self) -> int | None:
         return _year(self.release_date)
+
+
+def keywords_key(tmdb_id: int) -> str:
+    """Cache key of a film's keywords (the theme search reads them from the cache)."""
+    return f"keywords:{tmdb_id}"
 
 
 def poster_url(poster_path: str | None, size: str = "w342") -> str | None:
@@ -423,6 +429,17 @@ class TMDBClient:
             ) or {"results": []}
             self._store(key, payload)
         return parse_videos(payload)
+
+    async def keywords(self, tmdb_id: int) -> list[str]:
+        """English keyword names of a film ("christmas", "time travel"); empty if unknown."""
+        key = keywords_key(tmdb_id)
+        payload = self._cached(key, KEYWORD_TTL)
+        if payload is None:
+            data = await self.get_json(f"/movie/{tmdb_id}/keywords") or {}
+            names = [str(k["name"]) for k in data.get("keywords") or [] if k.get("name")]
+            payload = {"names": names}
+            self._store(key, payload)
+        return [str(n) for n in payload.get("names") or []]
 
     async def related(self, tmdb_id: int, kind: str = "recommendations") -> list[int]:
         """TMDB ids of films TMDB relates to `tmdb_id` ("recommendations" or "similar")."""

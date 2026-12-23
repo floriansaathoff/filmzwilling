@@ -17,7 +17,7 @@ from filmzwilling.genres import german_genres
 from filmzwilling.importers.common import WatchEvent
 from filmzwilling.movielens import clean_ml_title, parse_ml_title, process_movielens
 from filmzwilling.synthetic import generate_dataset, write_csvs
-from filmzwilling.tmdb import MovieDetails, Provider, ProviderOffer
+from filmzwilling.tmdb import MovieDetails, Provider, ProviderOffer, keywords_key
 
 DEMO_PROVIDERS = (
     Provider(8, "Netflix", None, 0),
@@ -45,6 +45,8 @@ _INCLUDED = (
     (1796, "ads"),
     (30, "flatrate"),
 )
+# Made-up keywords so that the theme search of the twin pages finds something.
+_KEYWORDS = ("christmas", "heist", "time travel", "outer space", "road trip", "serial killer")
 _PAID = ((2, "rent"), (2, "buy"), (10, "rent"), (10, "buy"))
 
 
@@ -114,6 +116,8 @@ def prepare_demo(
         )
         film_id = repo.upsert_tmdb_details(details)
         repo.set_film_offers(film_id, details.offers or [])
+        names = {"names": [_KEYWORDS[i % len(_KEYWORDS)]]}
+        repo.cache_put(keywords_key(details.tmdb_id), names)
 
     # A few imported titles so that the hint chips and the profile logic can be seen.
     ranks = movies["popularity_rank"].to_numpy()

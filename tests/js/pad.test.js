@@ -61,6 +61,14 @@ test("pickNeighbor prefers overlapping targets over closer diagonal ones", () =>
   assert.equal(pickNeighbor(from, [trailer], "up"), 0);
 });
 
+test("pickNeighbor does not skip a wide text field below or above a small button", () => {
+  const button = { x: 40, y: 278, w: 108, h: 44 };
+  const field = { x: 80, y: 350, w: 580, h: 52 };
+  const chip = { x: 36, y: 434, w: 134, h: 44 };
+  assert.equal(pickNeighbor(button, [field, chip], "down"), 0);
+  assert.equal(pickNeighbor(chip, [field, button], "up"), 0);
+});
+
 test("stepNumber: empty jumps to start, below min clears, max caps", async () => {
   const { stepNumber } = await import("../../src/filmzwilling/web/static/js/pad.js");
   const opts = { step: 0.5, start: 6, min: 0, max: 10 };
