@@ -318,8 +318,10 @@ Exoten, die nur wenige Leute gesehen haben.
 Unter „Zwillinge“ führt jede Karte zur Seite dieses Zwillings: alle seine MovieLens-Bewertungen
 als Poster-Raster (seine Note oben links, deine oben rechts, falls du den Film bewertet hast), mit
 Notenverteilung, Auswahl „Alle / Neu für dich / Gemeinsam“ und Sortierung. Über „Filter“ (am
-Controller Start) lässt sich die Liste nach Genres, Jahr, Laufzeit und Mindestnote des Zwillings
-eingrenzen; Profil und Notenverteilung beziehen sich immer auf alle seine Bewertungen. „Neu für dich“ mit
+Controller Start) lässt sich die Liste nach Anbieter, Genres, Jahr, Laufzeit und Mindestnote des
+Zwillings eingrenzen; „Alle meine Anbieter“ wählt deine Dienste auf einmal. Das Suchfeld findet
+Themen wie „Weihnachtsfilme“, „Heist“ oder „Zeitreise Komödie“ (am Controller öffnet A die
+Bildschirmtastatur), die Knöpfe darunter sind Vorschläge. Profil und Notenverteilung beziehen sich immer auf alle seine Bewertungen. „Neu für dich“ mit
 „Beste zuerst“ ist eine gute Fundgrube. Ein Film öffnet die Detailansicht mit Trailer und Bewerten,
 am Controller spielt Y den Trailer und B führt zurück zur Übersicht.
 

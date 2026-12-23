@@ -26,6 +26,7 @@ src/filmzwilling/
   abandonment.py    Abbruch-Erkennung, Hinweistexte
   rating_queue.py   Warteschlange (Quellen 1 bis 4, Später, Fortschritt)
   filters.py        Filter und Sortierung der Empfehlungen, URL-Parameter
+  themes.py         Themensuche auf der Zwillingsseite (deutsche Begriffe -> TMDB-Schlagwörter)
   security.py       Servermodus: Passwort-Hash, Sitzungs-Cookie, Login-Limit, CSRF, Security-Header
   service.py        FilmService: verbindet alles, Hintergrund-Neuberechnung, Dedup per client_id
   insights.py       Data-Science-Seite: SVD-Punktwolken, Notenverteilung, Genre-Profil

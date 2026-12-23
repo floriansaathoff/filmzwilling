@@ -110,6 +110,7 @@ let waitTimer = null;
 async function load({ append = false, refresh = false } = {}) {
   const mine = ++request;
   clearTimeout(waitTimer);
+  grid.setAttribute("aria-busy", "true");
   // A refresh keeps everything that was already on the page (the API returns at most 300).
   const limit = refresh ? Math.min(300, Math.max(PAGE, offset)) : PAGE;
   if (!append) offset = 0;
@@ -138,6 +139,8 @@ async function load({ append = false, refresh = false } = {}) {
   } catch (error) {
     if (mine === request) toast(error.message, "error");
     return [];
+  } finally {
+    if (mine === request) grid.removeAttribute("aria-busy");
   }
 }
 

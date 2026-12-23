@@ -40,7 +40,11 @@ try {
   const active = (fn) => page.evaluate(fn);
   const total = async () => Number((await page.textContent("#twin-count")).match(/von (\d+)/)[1]);
   const settle = async (test, message) => {
-    for (let i = 0; i < 40; i++) { if (await test()) return; await wait(100); }
+    // Only a finished list counts: the URL changes before the answer arrives.
+    for (let i = 0; i < 80; i++) {
+      if (!(await page.$("#twin-grid[aria-busy]")) && await test()) return;
+      await wait(100);
+    }
     throw new Error(message);
   };
   const param = (name) => new URL(page.url()).searchParams.get(name);
@@ -110,7 +114,6 @@ try {
   // Both filters together, kept in the URL after a reload.
   await page.click('[data-theme="Weihnachten"]');
   await settle(async () => param("theme") === "Weihnachten" && (await total()) < mine, "filters do not combine");
-  await page.waitForLoadState("networkidle");
   const combined = await total();
   await page.reload();
   await page.waitForSelector("#twin-grid .tile, #twin-grid .muted");
