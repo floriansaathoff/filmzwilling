@@ -19,6 +19,7 @@ src/filmzwilling/
   repository.py     alle SQL-Zugriffe
   tmdb.py           async httpx-Client: Rate-Limit, Retry, Cache (Tabelle tmdb_cache)
   providers.py      "meine Anbieter" über Namen, nie über feste IDs
+  watchlinks.py     Links zur Filmseite beim Anbieter (Streaming Availability API, optional)
   matching.py       Importtitel -> TMDB (rapidfuzz) -> MovieLens
   importers/        netflix.py, prime.py (header_aliases.py), generic_csv.py, common.py
   abandonment.py    Abbruch-Erkennung, Hinweistexte

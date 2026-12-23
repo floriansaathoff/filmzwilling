@@ -375,3 +375,16 @@ oder „[4K UHD]“ werden vor der Suche entfernt. TMDB-Ergebnisse mit `media_ty
 - **Ehrlich zählen.** Passen Filme ohne TMDB-Daten zu allen übrigen Filtern, sagt die Seite, wie
   viele es sind, statt sie still wegzulassen. Filme, die TMDB nicht kennt, merkt sich der Service
   bis zum Neustart.
+
+## Filme beim Anbieter öffnen (23.12.2026)
+
+- **Streaming Availability API statt TMDB-Links.** TMDB liefert nur, wer einen Film zeigt, keine
+  Links zum Film. Die API hat sie, auch für Deutschland, und erlaubt im Gratistarif 1000 Abfragen
+  im Monat samt lokalem Zwischenspeichern. Watchmode gibt Deeplinks nur im Bezahltarif heraus.
+- **Erst beim Klick fragen.** Der Knopf zeigt auf `/api/films/{id}/watch/{anbieter}`, der Server
+  schlägt nach und leitet weiter. So kostet das bloße Öffnen der Filmansicht nichts vom Kontingent.
+  Antworten gelten 14 Tage.
+- **Immer ein Ziel.** Ohne Schlüssel, bei Fehlern oder ohne Treffer geht es zur
+  Anbieterübersicht von TMDB.
+- **Controller.** Nicht jeder Browser wertet einen Controller-Knopf als Klick, dann blockiert er
+  neue Tabs. In dem Fall öffnet sich der Anbieter im selben Tab.

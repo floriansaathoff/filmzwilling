@@ -61,6 +61,20 @@ Fehlt der Token, schickt die App die Anfragen ohne Anmeldung ab (in manchen Umge
 Proxy den Token an). Antwortet TMDB mit 401, erscheint „TMDB-Token fehlt oder ist ungültig, siehe
 README“. Die `.env` steht in `.gitignore` und wird nie committet.
 
+## Filme beim Anbieter öffnen
+
+In der Filmansicht öffnet ein Knopf wie „Bei Netflix“ den Film beim Anbieter in einem neuen Tab.
+Für den Link direkt zur Filmseite braucht die App einen kostenlosen Schlüssel der
+[Streaming Availability API](https://developers.movieofthenight.com/) (1000 Abfragen im Monat,
+gefragt wird erst beim Klick). In die `.env` eintragen und die App neu starten:
+
+```ini
+STREAMING_AVAILABILITY_KEY=...
+```
+
+Ohne Schlüssel, oder wenn der Dienst den Film nicht kennt, öffnet sich die Anbieterübersicht von
+TMDB für Deutschland. Von dort führt ein weiterer Klick zum Anbieter.
+
 ## Erster Start
 
 ```bash

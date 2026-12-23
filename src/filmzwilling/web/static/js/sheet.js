@@ -20,6 +20,31 @@ export function closeSheet({ silent = false } = {}) {
   opener = null;
 }
 
+// A controller press is no click for every browser: without a new tab, use this one.
+function openWatch(event) {
+  play("select");
+  if (event.isTrusted) return;
+  event.preventDefault();
+  const url = event.currentTarget.href;
+  const tab = window.open("", "_blank");
+  if (!tab) {
+    location.href = url;
+    return;
+  }
+  tab.opener = null;
+  tab.location.href = url;
+}
+
+/** Links to the film at its providers: the best one with text, the others as logos. */
+function watchLinks(options) {
+  return options.map((o, i) => {
+    const label = `Bei ${o.name} öffnen (${o.category_label})`;
+    const logo = o.logo_url ? el("img", { src: o.logo_url, alt: "" }) : icon("open");
+    return el("a", { class: i ? "btn-round btn-watch-logo" : "btn-play btn-watch", href: o.url, target: "_blank", rel: "noopener noreferrer", title: label, "aria-label": label, onclick: openWatch },
+      logo, i ? null : el("span", { text: `Bei ${o.name}` }));
+  });
+}
+
 /**
  * @param item recommendation or new-release item (film_id, title, year, runtime, genres, …)
  * @param actions {onRate(score), onHide()}
@@ -65,7 +90,8 @@ export function openSheet(item, { onRate, onHide } = {}) {
         onHide ? el("button", { type: "button", class: "secondary", onclick: () => { closeSheet(); onHide(); } }, icon("block"), "Kein Interesse") : null,
         el("button", { type: "button", class: "secondary", text: "Schließen", onclick: closeSheet }))),
   );
-  layer = el("div", { class: "sheet-layer", onclick: (e) => { if (e.target === layer) closeSheet(); } }, sheet);
+  const current = el("div", { class: "sheet-layer", onclick: (e) => { if (e.target === layer) closeSheet(); } }, sheet);
+  layer = current;
   for (const node of document.body.children) {
     if (!node.inert && node.tagName !== "SCRIPT") {
       node.inert = true;
@@ -76,12 +102,13 @@ export function openSheet(item, { onRate, onHide } = {}) {
   fadeImage(backdrop, item.poster_url);
   trailerBtn.focus({ preventScroll: true });
   loadMedia(item.film_id).then((media) => {
-    if (!layer || !media) return;
+    if (layer !== current || !media) return;
     if (media.backdrop_url) {
       backdrop.parentElement.classList.remove("from-poster");
       fadeImage(backdrop, media.backdrop_url);
     }
     plot.textContent = media.overview || "";
+    trailerBtn.after(...watchLinks(media.watch || []));
     if (!media.trailers.length) {
       trailerBtn.classList.add("unavailable");
       trailerBtn.lastChild.textContent = "Kein Trailer";
