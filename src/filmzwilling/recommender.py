@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import numpy as np
 from numpy.typing import NDArray
@@ -13,6 +13,7 @@ from filmzwilling.config import RecommenderConfig
 from filmzwilling.movielens import ProcessedData
 from filmzwilling.scale import from_ml_array, to_ml
 from filmzwilling.similarity import TwinResult, compute_similarities
+from filmzwilling.taste import predict_taste
 
 
 @dataclass(frozen=True)
@@ -125,6 +126,20 @@ def predict_all(
     return Predictions(support, raw_pred, final, twin_mean, prior)
 
 
+def predict_with_taste(
+    data: ProcessedData,
+    cols: NDArray[np.int64],
+    vals: NDArray[np.float64],
+    config: RecommenderConfig,
+    exclude_users: NDArray[np.int64] | None = None,
+) -> tuple[TwinResult, Predictions]:
+    """Twins (support, their mean, twin page) plus notes from the learned taste model."""
+    user_mean = float(vals.mean()) if vals.size else data.global_mean
+    twins = compute_similarities(data.matrix, cols, vals, config, exclude_users)
+    pred = predict_all(data, twins, user_mean, config)
+    return twins, replace(pred, final_pred=predict_taste(data, cols, vals, config, exclude_users))
+
+
 def recommend(
     data: ProcessedData,
     user_ratings: Mapping[int, int],
@@ -137,8 +152,7 @@ def recommend(
     """Compute recommendations sorted by predicted note (descending)."""
     cols, vals = user_arrays(data, user_ratings)
     user_mean = float(vals.mean()) if vals.size else data.global_mean
-    twins = compute_similarities(data.matrix, cols, vals, config, exclude_users)
-    pred = predict_all(data, twins, user_mean, config)
+    twins, pred = predict_with_taste(data, cols, vals, config, exclude_users)
 
     candidate = pred.support >= config.min_support
     candidate[cols] = False

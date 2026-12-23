@@ -15,6 +15,7 @@ src/filmzwilling/
   movielens.py      Download, MD5, Aufbereitung nach data/processed/, load_processed
   similarity.py     angepasste Kosinus-Ähnlichkeit, Sparse-Matvecs (mypy strict)
   recommender.py    k-Nachbarschaft pro Film über CSC, Schrumpfung (mypy strict)
+  taste.py          lernendes Modell: Gauß-Prozess über Filme (Note), Reihenfolge der Fragen (mypy strict)
   evaluate.py       Hold-out und k-fache Kreuzvalidierung gegen Filmdurchschnitt
   db.py             sqlite3, Migrationen über PRAGMA user_version
   repository.py     alle SQL-Zugriffe

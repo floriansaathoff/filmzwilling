@@ -218,6 +218,7 @@ legend { color: var(--muted); padding: 0 0.4rem; font-size: 0.9rem; }
 }
 .chip-abandoned { border-color: rgba(255, 159, 67, 0.7); color: #ffc58f; }
 .chip-unclear { border-color: rgba(255, 255, 255, 0.35); }
+.chip-taste { border-color: rgba(var(--abyss-accent), 0.6); }
 .chip-thumbs { border-color: rgba(var(--abyss-pink), 0.6); color: #ff9ec2; }
 
 /* --- spotlight (rate page and recommendations hero) --- */

@@ -332,11 +332,16 @@ Für sie gibt es keine Zwillingsdaten, sie sind nach TMDB-Note sortiert.
 reihum ein Fünftel deiner Bewertungen, sagt sie vorher und vergleicht mit dem einfachen
 Filmdurchschnitt.
 
+Die Bewertungsseite fragt zuerst nach Filmen, die du wahrscheinlich gesehen hast und deren Note am
+meisten über deinen Geschmack verrät (Hinweis „Verrät viel über deinen Geschmack“). So werden die
+Prognosen mit weniger Bewertungen besser.
+
 ## Suchen
 
 Unter „Suchen“ findest du jeden Film, auch solche, die nie in der Empfehlungsliste auftauchen.
 Jeder Treffer zeigt die vorhergesagte Note („Prognose 7,8“), berechnet genau wie die
-Empfehlungen aus deinen Zwillingen. Kennen nur wenige Zwillinge den Film (weniger als 5), steht
+Empfehlungen mit einem Modell, das aus deinen Noten und allen MovieLens-Bewertungen lernt, welche
+Filme zusammengehören. Kennen nur wenige Zwillinge den Film (weniger als 5), steht
 dort „unsicher“; kennt ihn keiner, ist es eine Schätzung aus deinem Schnitt und dem
 Filmdurchschnitt. Filme, die nicht in MovieLens sind (zum Beispiel ganz neue), bekommen mit
 TMDB-Zugang eine Schätzung über ähnliche Filme („geschätzt“): TMDB nennt verwandte Filme, und

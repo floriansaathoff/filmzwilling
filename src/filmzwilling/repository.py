@@ -360,6 +360,13 @@ class Repository:
             (self.profile_id, key, text),
         )
 
+    def save_question_order(self, film_ids: list[int]) -> None:
+        """Order in which the rating queue asks for popular films (most informative first)."""
+        self.set_setting("question_order", [int(f) for f in film_ids])
+
+    def question_order(self) -> list[int]:
+        return [int(f) for f in self.get_setting("question_order", [])]
+
     def get_user_settings(self) -> UserSettings:
         return UserSettings(
             my_profiles=list(self.get_setting("my_profiles", [])),
