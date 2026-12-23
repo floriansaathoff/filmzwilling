@@ -2,11 +2,22 @@
 // youtube-nocookie host) and driven by an own Abyss-style OSD. Keyboard and gamepad work too.
 import { el, toast } from "./api.js";
 import { play } from "./sfx.js";
-import { clamp, formatTime, isUnplayableError, seekTarget, trailerLabels } from "./media.js";
+import { clamp, formatTime, isUnplayableError, parseSound, seekTarget, trailerLabels } from "./media.js";
 import { icon, loadMedia, setIcon } from "./ui.js";
 
 const IDLE_MS = 3000;
+const SOUND_KEY = "filmzwilling-trailer-sound";
 const YT_STATE = { ENDED: 0, PLAYING: 1, PAUSED: 2, BUFFERING: 3, CUED: 5 };
+
+function loadSound() {
+  try { return parseSound(localStorage.getItem(SOUND_KEY)); } catch { return parseSound(null); }
+}
+
+function saveSound() {
+  try {
+    localStorage.setItem(SOUND_KEY, JSON.stringify({ volume: s.volume, muted: s.muted }));
+  } catch { /* storage blocked or full: the volume just is not remembered */ }
+}
 
 let apiPromise = null;
 function loadYouTubeApi() {
@@ -60,6 +71,7 @@ function osdButton(name, label, onclick, cls = "") {
 
 function build(media, opener) {
   const labels = trailerLabels(media.trailers);
+  const sound = loadSound();
   const ui = {};
   ui.host = el("div", { id: "yt-host" });
   ui.center = el("span", { class: "player-center" }, icon("play"));
@@ -76,7 +88,7 @@ function build(media, opener) {
   ui.next = osdButton("next", "Nächster Trailer (N)", () => switchTrailer((s.index + 1) % s.trailers.length));
   ui.label = el("span", { class: "osd-label" });
   ui.mute = osdButton("volume", "Ton an/aus (M)", () => toggleMute());
-  ui.volume = el("input", { type: "range", class: "range osd-volume", min: "0", max: "100", step: "1", value: "100", "aria-label": "Lautstärke" });
+  ui.volume = el("input", { type: "range", class: "range osd-volume", min: "0", max: "100", step: "1", value: String(sound.volume), "aria-label": "Lautstärke" });
   ui.full = osdButton("fullscreen", "Vollbild (F)", () => toggleFullscreen());
   ui.toast = el("div", { class: "player-toast", role: "status" });
   if (media.trailers.length < 2) ui.next.hidden = true;
@@ -107,7 +119,7 @@ function build(media, opener) {
     ui.toast,
   );
 
-  s = { root, ui, media, trailers: media.trailers, labels, index: 0, yt: null, opener, dragging: false, timer: null, idleTimer: null, playing: false };
+  s = { root, ui, media, trailers: media.trailers, labels, index: 0, yt: null, opener, dragging: false, timer: null, idleTimer: null, playing: false, volume: sound.volume, muted: sound.muted };
   for (const node of document.body.children) {
     if (node !== root && !node.inert && node.tagName !== "SCRIPT") {
       node.inert = true;
@@ -133,6 +145,7 @@ function build(media, opener) {
   root.addEventListener("pointerdown", wake);
   document.addEventListener("fullscreenchange", onFullscreen);
   markTrailer();
+  showSound();
   ui.play.focus({ preventScroll: true });
 
   loadYouTubeApi()
@@ -155,14 +168,15 @@ function build(media, opener) {
 
 function onReady() {
   if (!s) return;
-  s.yt.setVolume(Number(s.ui.volume.value));
+  applySound();
   s.yt.playVideo();
   s.timer = setInterval(tick, 250);
   // Browsers may block autoplay with sound (e.g. when opened with a controller): play muted then.
   const root = s.root;
   setTimeout(() => {
     if (!s || s.root !== root || !s.yt || s.playing) return;
-    s.yt.mute();
+    s.muted = true; // only for this trailer, so it is not saved
+    applySound();
     s.yt.playVideo();
     flash("Ton aus: M oder X für Ton");
   }, 1500);
@@ -212,10 +226,25 @@ function tick() {
   }
   s.ui.seek.style.setProperty("--buf", `${buffered}%`);
   s.ui.rest.textContent = `-${formatTime(duration - current)}`;
-  const muted = s.yt.isMuted() || s.yt.getVolume() === 0;
-  setIcon(s.ui.mute.querySelector("svg"), muted ? "mute" : "volume");
-  s.ui.volume.style.setProperty("--pct", `${muted ? 0 : s.yt.getVolume()}%`);
+}
+
+/** Show volume and mute in the OSD. The player state counts, YouTube reports it with a delay. */
+function showSound() {
+  const silent = s.muted || s.volume === 0;
+  setIcon(s.ui.mute.querySelector("svg"), silent ? "mute" : "volume");
+  s.ui.volume.value = String(s.volume);
+  s.ui.volume.style.setProperty("--pct", `${silent ? 0 : s.volume}%`);
   s.ui.volume.style.setProperty("--buf", "0%");
+}
+
+/** Send volume and mute to YouTube (before onReady there is nothing to send yet) and show them. */
+function applySound() {
+  if (s.yt && typeof s.yt.setVolume === "function") {
+    s.yt.setVolume(s.volume);
+    if (s.muted) s.yt.mute();
+    else s.yt.unMute();
+  }
+  showSound();
 }
 
 function markTrailer() {
@@ -256,25 +285,20 @@ function seekBy(delta) {
 }
 
 function setVolume(value) {
-  if (!s || !s.yt || typeof s.yt.setVolume !== "function") return;
-  const v = clamp(Math.round(value), 0, 100);
-  s.yt.setVolume(v);
-  s.ui.volume.value = String(v);
-  if (v > 0 && s.yt.isMuted()) s.yt.unMute();
-  tick();
+  if (!s) return;
+  s.volume = clamp(Math.round(value), 0, 100);
+  if (s.volume > 0) s.muted = false;
+  applySound();
+  saveSound();
 }
 
 function toggleMute() {
-  if (!s || !s.yt || typeof s.yt.isMuted !== "function") return;
-  if (s.yt.isMuted()) {
-    s.yt.unMute();
-    if (s.yt.getVolume() === 0) setVolume(60);
-    flash("Ton an");
-  } else {
-    s.yt.mute();
-    flash("Ton aus");
-  }
-  setTimeout(tick, 50);
+  if (!s) return;
+  s.muted = !(s.muted || s.volume === 0);
+  if (!s.muted && s.volume === 0) s.volume = 60;
+  applySound();
+  saveSound();
+  flash(s.muted ? "Ton aus" : "Ton an");
 }
 
 function toggleFullscreen() {
@@ -337,8 +361,8 @@ window.addEventListener(
       j: () => seekBy(-10),
       ArrowRight: () => seekBy(10),
       l: () => seekBy(10),
-      ArrowUp: () => setVolume((s.yt ? s.yt.getVolume() : 100) + 10),
-      ArrowDown: () => setVolume((s.yt ? s.yt.getVolume() : 100) - 10),
+      ArrowUp: () => setVolume(s.volume + 10),
+      ArrowDown: () => setVolume(s.volume - 10),
       m: () => toggleMute(),
       f: () => toggleFullscreen(),
       n: () => switchTrailer((s.index + 1) % s.trailers.length),
@@ -369,8 +393,8 @@ export function handlePad(button) {
     right: () => seekBy(10),
     lt: () => seekBy(-30),
     rt: () => seekBy(30),
-    up: () => setVolume((s.yt ? s.yt.getVolume() : 100) + 10),
-    down: () => setVolume((s.yt ? s.yt.getVolume() : 100) - 10),
+    up: () => setVolume(s.volume + 10),
+    down: () => setVolume(s.volume - 10),
     lb: () => switchTrailer((s.index - 1 + s.trailers.length) % s.trailers.length),
     rb: () => switchTrailer((s.index + 1) % s.trailers.length),
   };

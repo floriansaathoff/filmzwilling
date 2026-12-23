@@ -233,6 +233,8 @@ youtube-nocookie.com, ohne YouTube-Bedienelemente). Gibt es mehrere, wechselst d
 | `N` | nächster Trailer |
 | Esc | schließen |
 
+Lautstärke und Stummschaltung merkt sich der Browser für den nächsten Trailer.
+
 Ohne Netz (oder im Demo-Modus) gibt es keine Trailer. Manche Studios verbieten das Einbetten;
 dann springt der Player zum nächsten Trailer oder bietet als letzten Ausweg den Link zu YouTube an.
 
