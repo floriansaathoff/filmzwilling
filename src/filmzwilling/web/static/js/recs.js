@@ -4,7 +4,7 @@ import { el, formatNumber, getJSON, postJSON, toast } from "./api.js";
 import { setupFilterPanel } from "./filterpanel.js";
 import { openTrailer } from "./player.js";
 import { openSheet } from "./sheet.js";
-import { fadeImage, icon, loadMedia, setAmbient } from "./ui.js";
+import { fadeImage, icon, loadMedia, offersNode, setAmbient } from "./ui.js";
 
 const app = document.getElementById("recs-app");
 const form = document.getElementById("filters");
@@ -54,23 +54,6 @@ function currentParams() {
   }
   if (form.elements.sort.value !== "match") params.set("sort", form.elements.sort.value);
   return params;
-}
-
-function offersNode(item, showPaid) {
-  const wanted = (item.offers || []).filter((o) => showPaid || !["rent", "buy"].includes(o.category));
-  const seen = new Set();
-  return el(
-    "div",
-    { class: "offers" },
-    wanted
-      .filter((o) => !seen.has(o.provider_id) && seen.add(o.provider_id))
-      .slice(0, 4)
-      .map((o) =>
-        o.logo_url
-          ? el("img", { src: o.logo_url, alt: o.name, title: `${o.name} (${o.category_label})`, loading: "lazy" })
-          : el("span", { class: "offer-name", title: o.category_label, text: o.name }),
-      ),
-  );
 }
 
 const tileItems = new WeakMap();

@@ -36,6 +36,7 @@ from filmzwilling.security import (
     verify_password,
 )
 from filmzwilling.service import FilmService, ServiceError, TMDBUnavailableError
+from filmzwilling.themes import SUGGESTIONS
 from filmzwilling.tmdb import TMDBError, poster_url
 
 HERE = Path(__file__).parent
@@ -462,14 +463,22 @@ def create_app(root: FilmService, limiter: LoginLimiter | None = None) -> FastAP
     def rate_page(svc: Svc, request: Request) -> HTMLResponse:
         return page(request, "rate.html", "rate", progress=svc.progress().as_dict())
 
-    @app.get("/empfehlungen", response_class=HTMLResponse)
-    def recs_page(svc: Svc, request: Request) -> HTMLResponse:
-        count = svc.repo.count_ratings()
+    def provider_chips(svc: FilmService) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+        """Filter chips: my providers and all others."""
         defaults = set(svc.default_provider_ids())
-        providers = [
+        chips = [
             {"id": p.provider_id, "name": p.name, "logo_url": poster_url(p.logo_path, "w92")}
             for p in svc.repo.list_providers()
         ]
+        return (
+            [c for c in chips if c["id"] in defaults],
+            [c for c in chips if c["id"] not in defaults],
+        )
+
+    @app.get("/empfehlungen", response_class=HTMLResponse)
+    def recs_page(svc: Svc, request: Request) -> HTMLResponse:
+        count = svc.repo.count_ratings()
+        mine, others = provider_chips(svc)
         return page(
             request,
             "recommendations.html",
@@ -477,9 +486,9 @@ def create_app(root: FilmService, limiter: LoginLimiter | None = None) -> FastAP
             rating_count=count,
             min_ratings=svc.config.min_own_ratings,
             has_data=svc.data() is not None,
-            my_providers=[p for p in providers if p["id"] in defaults],
-            other_providers=[p for p in providers if p["id"] not in defaults],
-            default_providers=sorted(defaults),
+            my_providers=mine,
+            other_providers=others,
+            default_providers=sorted(svc.default_provider_ids()),
             genres=svc.repo.genres(),
             excluded_genres=svc.repo.get_user_settings().excluded_genres,
             meta=svc.repo.get_setting("recs_meta"),
@@ -516,7 +525,17 @@ def create_app(root: FilmService, limiter: LoginLimiter | None = None) -> FastAP
         detail = svc.twin_detail(rank, limit=0)
         if detail is None:
             raise not_found("Zwilling nicht gefunden")
-        return page(request, "twin.html", "twins", twin=detail, genres=svc.repo.genres())
+        mine, others = provider_chips(svc)
+        return page(
+            request,
+            "twin.html",
+            "twins",
+            twin=detail,
+            genres=svc.repo.genres(),
+            my_providers=mine,
+            other_providers=others,
+            themes=SUGGESTIONS,
+        )
 
     @app.get("/einstellungen", response_class=HTMLResponse)
     def settings_page(svc: Svc, request: Request) -> HTMLResponse:
@@ -705,6 +724,9 @@ def create_app(root: FilmService, limiter: LoginLimiter | None = None) -> FastAP
         min_score: Annotated[float | None, Query(ge=0, le=10)] = None,
         min_runtime: Annotated[int | None, Query(ge=0, le=1000)] = None,
         max_runtime: Annotated[int | None, Query(ge=0, le=1000)] = None,
+        providers: Annotated[str | None, Query(pattern=r"^[0-9,]*$", max_length=2000)] = None,
+        rent_buy: bool = False,
+        theme: Annotated[str | None, Query(max_length=200)] = None,
     ) -> dict[str, Any]:
         detail = svc.twin_detail(
             rank,
@@ -718,6 +740,9 @@ def create_app(root: FilmService, limiter: LoginLimiter | None = None) -> FastAP
             min_score=min_score,
             min_runtime=min_runtime,
             max_runtime=max_runtime,
+            providers=[int(p) for p in (providers or "").split(",") if p],
+            rent_buy=rent_buy,
+            theme=theme,
         )
         if detail is None:
             raise not_found("Zwilling nicht gefunden")

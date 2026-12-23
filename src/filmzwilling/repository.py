@@ -1330,6 +1330,20 @@ class Repository:
             return None
         return json.loads(row["payload"]), _parse_dt(row["fetched_at"])
 
+    def cache_payloads(self, keys: Iterable[str]) -> dict[str, Any]:
+        """Payloads of all cached keys, however old (keys that were never fetched are left out)."""
+        wanted = list(dict.fromkeys(keys))
+        result: dict[str, Any] = {}
+        with self.db.connection() as conn:
+            for start in range(0, len(wanted), 900):
+                chunk = wanted[start : start + 900]
+                marks = ",".join("?" * len(chunk))
+                rows = conn.execute(
+                    f"SELECT key, payload FROM tmdb_cache WHERE key IN ({marks})", chunk
+                )
+                result.update((str(r[0]), json.loads(r[1])) for r in rows)
+        return result
+
     def cache_put(self, key: str, payload: Any, fetched_at: datetime | None = None) -> None:
         fetched = (fetched_at or self.clock()).isoformat()
         with self.db.connection() as conn:

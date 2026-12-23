@@ -1,19 +1,15 @@
 // "Suchen": any film with the note the twins predict, rate it right there. The on-screen
 // keyboard makes the text input work with a controller (A on the field opens it).
 import { el, getJSON, putJSON, toast } from "./api.js";
-import { applyKey, PAD_KEYS } from "./keyboard.js";
-import { renderKeyboard } from "./osk.js";
+import { setupKeyboard } from "./osk.js";
 import { openTrailer } from "./player.js";
 import { openSheet } from "./sheet.js";
-import { play } from "./sfx.js";
 import { icon, padFocus, setAmbient } from "./ui.js";
 
 const form = document.getElementById("search-form");
 const input = document.getElementById("search-input");
 const grid = document.getElementById("search-grid");
 const meta = document.getElementById("search-meta");
-const osk = document.getElementById("osk");
-const oskToggle = document.getElementById("search-keyboard");
 const tileItems = new WeakMap();
 
 let timer = null;
@@ -182,63 +178,17 @@ document.addEventListener("fz:pad", (event) => {
 });
 
 // --- on-screen keyboard ----------------------------------------------------------------
-renderKeyboard(osk, press);
-
-function press(key) {
-  const { value, done } = applyKey(input.value, key);
-  if (value !== input.value) {
-    input.value = value;
-    scheduleSearch(450);
-  }
-  play(key === "backspace" || key === "clear" ? "back" : "toggle");
-  if (done) closeKeyboard({ toResults: true });
-}
-
-function openKeyboard() {
-  if (!osk.hidden) return;
-  osk.hidden = false;
-  oskToggle.setAttribute("aria-expanded", "true");
-  play("open");
-  padFocus(osk.querySelector('[data-key="A"]'));
-  osk.scrollIntoView({ block: "nearest", behavior: "smooth" });
-}
-
-function closeKeyboard({ toResults = false } = {}) {
-  if (osk.hidden) return;
-  osk.hidden = true;
-  oskToggle.setAttribute("aria-expanded", "false");
-  play("close");
-  if (toResults) {
+setupKeyboard({
+  input,
+  osk: document.getElementById("osk"),
+  toggle: document.getElementById("search-keyboard"),
+  onType: () => scheduleSearch(450),
+  onDone: () => {
     // The search for the last typed letters may still be running: focus its first hit then.
     focusResults = true;
     search();
-  } else {
-    scheduleSearch(0);
-    padFocus(input);
-  }
-}
-
-oskToggle.addEventListener("click", () => (osk.hidden ? openKeyboard() : closeKeyboard()));
-
-document.addEventListener("fz:pad", (event) => {
-  const { button } = event.detail;
-  if (document.querySelector(".sheet-layer")) return;
-  const active = document.activeElement;
-  if (osk.hidden) {
-    // A on the search field opens the keyboard instead of the (invisible) system keyboard.
-    if (active === input && button === "a") {
-      event.preventDefault();
-      openKeyboard();
-    }
-    return;
-  }
-  if (PAD_KEYS[button]) {
-    event.preventDefault();
-    press(PAD_KEYS[button]);
-  } else if (button === "b") {
-    event.preventDefault();
-    closeKeyboard();
-  }
+  },
+  onCancel: () => scheduleSearch(0),
 });
 
 if (input.value.trim()) search();

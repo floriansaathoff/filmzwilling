@@ -116,7 +116,9 @@ export function pickNeighbor(from, candidates, dir) {
     } else {
       main = dir === "down" ? c.y - (from.y + from.h) : from.y - (c.y + c.h);
       if ((dir === "down" ? ccy - fcy : fcy - ccy) <= 1) return;
-      side = Math.abs(ccx - fcx);
+      // A wide element right below (a text field) counts as straight ahead, not by its centre.
+      side = Math.max(0, c.x - fcx, fcx - (c.x + c.w));
+      if (side > 0 || c.w <= from.w) side = Math.abs(ccx - fcx);
       overlap = Math.min(from.x + from.w, c.x + c.w) - Math.max(from.x, c.x);
     }
     const score = Math.max(main, -Math.min(from.w, from.h) / 2) + side * (overlap > 0 ? 0.6 : 2.5) + (overlap > 0 ? 0 : 400);

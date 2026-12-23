@@ -448,3 +448,22 @@ In der Simulation mit 100 Nutzern (40 Startnoten) brachten 20 gezielte Fragen so
 der Reihenfolge der Beliebtheit. Die ersten 25 tragen den Hinweis „Verrät viel über deinen
 Geschmack“. Importierte Filme und „Später“ behalten ihren Platz. Neu sortiert wird bei jeder
 Neuberechnung.
+
+## Anbieter und Themen auf der Zwillingsseite (23.12.2026)
+
+- **Alle Filme der 20 Zwillinge vorladen.** Zusammen sind das nur rund 2000 verschiedene Filme,
+  Details, Anbieter und Schlagwörter dafür kosten einmalig wenige Minuten. Der Job startet mit
+  `filmzwilling serve`, nach jeder Neuberechnung und beim Öffnen eines Zwillings; dessen Filme
+  kommen dann zuerst. Fehlt noch etwas, nennt die Seite die Zahl und ergänzt die Liste genau
+  einmal am Ende, statt Filme einzeln hereintröpfeln zu lassen (siehe Filter der Empfehlungen).
+  Mehrere Profile laden nacheinander, damit das TMDB-Limit hält. Nach einem Fehler gibt es fünf
+  Minuten Pause.
+- **Schlagwörter im TMDB-Cache.** Sie liegen als `keywords:<tmdb_id>` in `tmdb_cache`, eine eigene
+  Tabelle ist für höchstens einige hundert Filme pro Abfrage nicht nötig.
+- **Deutsche Begriffe übersetzen.** TMDB-Schlagwörter sind englisch. `themes.py` ordnet rund 30
+  gängigen Themen deutsche Wortanfänge („weihnacht“) und englische Schlagwörter zu. Alles andere
+  sucht direkt in Titel, deutscher Beschreibung, Genres und Schlagwörtern. Mehrere Begriffe müssen
+  alle passen („Weihnachten Komödie“). Schlagwörter zählen nur als ganze Wörter, sonst fände
+  „war“ auch „warehouse“.
+- **Steuerkreuz und breite Felder.** `pickNeighbor` misst den seitlichen Abstand zu einem breiten
+  Element ab dessen Rand statt ab der Mitte, sonst übersprang der Controller das Suchfeld.

@@ -280,6 +280,8 @@ def serve(
         typer.echo(f"Backup der Bewertungen: {backup}")
     if service.data() is None:
         typer.echo(NO_DATA_MESSAGE)
+    for own in service.all_profiles():
+        own.start_twin_backfill()
     _start(service, host, port, open_browser, create_app)
 
 
