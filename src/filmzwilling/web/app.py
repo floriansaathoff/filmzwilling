@@ -467,6 +467,14 @@ def create_app(service: FilmService, limiter: LoginLimiter | None = None) -> Fas
             raise not_found()
         return media
 
+    @app.get("/api/films/{film_id}/watch/{provider_id}")
+    async def watch(film_id: int, provider_id: int) -> RedirectResponse:
+        """Redirect, so the lookup (limited quota) only runs when someone opens the film."""
+        url = await service.watch_url(film_id, provider_id)
+        if url is None:
+            raise not_found()
+        return RedirectResponse(url, status_code=302, headers={"Cache-Control": "no-store"})
+
     @app.get("/api/twins/{rank}")
     def twin_detail(
         rank: int,

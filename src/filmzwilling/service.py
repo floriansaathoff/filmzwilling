@@ -10,7 +10,7 @@ import re
 import threading
 import time
 from collections import OrderedDict
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -82,13 +82,16 @@ from filmzwilling.tmdb import (
     RELATED_KINDS,
     MovieDetails,
     Provider,
+    ProviderOffer,
     TMDBClient,
     TMDBError,
     Video,
     parse_movie,
+    parse_offers,
     parse_videos,
     poster_url,
 )
+from filmzwilling.watchlinks import fetch_links, pick_link, tmdb_watch_url
 
 log = logging.getLogger(__name__)
 
@@ -107,6 +110,9 @@ BACKFILL_BATCH = 500
 # While TMDB data streams in, the filter list is rebuilt in the background at most this often.
 ITEMS_REBUILD_SECONDS = 15.0
 NOT_FOUND_NOTE = "Nicht in MovieLens gefunden."
+# Buttons in the film sheet; more would not fit next to the trailer on a phone.
+WATCH_OPTIONS = 4
+AD_TIER = re.compile(r"\s+(basic\s+|standard\s+)?with ads$", re.IGNORECASE)
 TMDB_MOVIE_URL = "https://www.themoviedb.org/movie/{}"
 CATEGORY_LABELS = {
     "flatrate": "Abo",
@@ -1449,6 +1455,7 @@ class FilmService:
             "backdrop_url": None,
             "overview": None,
             "trailers": [],
+            "watch": self._watch_options(film_id, None),
             "online": self.online,
         }
         if film.tmdb_id is None:
@@ -1473,6 +1480,7 @@ class FilmService:
         if details is not None:
             result["backdrop_url"] = poster_url(details.backdrop_path, "w1280")
             result["overview"] = details.overview
+            result["watch"] = self._watch_options(film_id, details.offers)
         result["trailers"] = [
             {
                 "key": v.key,
@@ -1484,6 +1492,55 @@ class FilmService:
             for v in videos[:8]
         ]
         return result
+
+    def _watch_options(
+        self, film_id: int, offers: Sequence[ProviderOffer] | None
+    ) -> list[dict[str, Any]]:
+        """Where to watch a film, best first: my providers, then other subscriptions and free
+        offers, then rent and buy. `offers` None means: use what the database knows."""
+        known: Sequence[Any] = (
+            offers if offers is not None else self.repo.film_offers([film_id]).get(film_id, [])
+        )
+        mine = set(self.default_provider_ids())
+
+        def order(offer: Any) -> tuple[bool, bool, int]:
+            paid = offer.category in ("rent", "buy")
+            return paid, offer.provider_id not in mine, offer.display_priority
+
+        # "Netflix" and "Netflix Standard with Ads" are the same page: one button.
+        options: dict[str, dict[str, Any]] = {}
+        for offer in sorted(known, key=order):
+            options.setdefault(
+                AD_TIER.sub("", offer.provider_name).strip().lower(),
+                {
+                    "provider_id": offer.provider_id,
+                    "name": offer.provider_name,
+                    "category_label": CATEGORY_LABELS.get(offer.category, offer.category),
+                    "logo_url": poster_url(offer.logo_path, "w92"),
+                    "url": f"/api/films/{film_id}/watch/{offer.provider_id}",
+                },
+            )
+        return list(options.values())[:WATCH_OPTIONS]
+
+    async def watch_url(self, film_id: int, provider_id: int) -> str | None:
+        """The film's page at the provider, or TMDB's provider overview if it is unknown."""
+        film = self.repo.get_film(film_id)
+        if film is None or film.tmdb_id is None:
+            return None
+        cached = self.repo.cache_get(f"providers:{film.tmdb_id}")
+        payload = cached[0] if cached else None
+        key = self.settings.streaming_key
+        if key and self.online:
+            offers = self.repo.film_offers([film_id]).get(film_id, [])
+            known: list[Any] = [*offers, *parse_offers(payload)]
+            links = await fetch_links(film.tmdb_id, key, self.repo, transport=self._transport)
+            for offer in known:
+                if offer.provider_id != provider_id:
+                    continue
+                url = pick_link(links, offer.provider_name, offer.category)
+                if url:
+                    return url
+        return tmdb_watch_url(film.tmdb_id, payload)
 
     async def search_tmdb(self, query: str, year: int | None = None) -> list[dict[str, Any]]:
         async with self._client(interactive=True) as client:
