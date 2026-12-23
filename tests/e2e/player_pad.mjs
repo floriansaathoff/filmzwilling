@@ -74,6 +74,10 @@ await page.addInitScript(() => {
 
 const progress = async () => (await fetch(base + "/api/progress")).json();
 const calls = () => page.evaluate(() => window.ytCalls || []);
+const sound = () => page.evaluate(() => [
+  window.ytPlayer.vol, window.ytPlayer.muted, document.querySelector(".osd-volume").value,
+  document.querySelector('.osd-btn[aria-label^="Ton"] use').getAttribute("href").split("#")[1],
+]);
 const press = (name) => page.evaluate((n) => window.pad.press(n), name);
 
 try {
@@ -101,6 +105,18 @@ try {
   await page.keyboard.press(" ");
   await page.waitForTimeout(300);
   if (shotDir) await page.screenshot({ path: `${shotDir}/player.png` });
+  // The volume icon must not be rewritten while nothing changes (it flickered every 250 ms).
+  const writes = await page.evaluate(async () => {
+    let n = 0;
+    const observer = new MutationObserver((list) => { n += list.length; });
+    observer.observe(document.querySelector('.osd-btn[aria-label^="Ton"]'), { subtree: true, attributes: true, attributeFilter: ["href"] });
+    await new Promise((r) => setTimeout(r, 1200));
+    observer.disconnect();
+    return n;
+  });
+  if (writes) throw new Error(`volume icon rewritten ${writes} times while idle`);
+  for (let i = 0; i < 3; i++) await page.keyboard.press("ArrowDown");
+  if ((await sound()).join() !== "70,false,70,volume") throw new Error("arrow down: " + (await sound()));
   await page.keyboard.press("Escape");
   await page.waitForFunction(() => !document.querySelector(".player"));
   if (!(await calls()).includes("destroy")) throw new Error("player not destroyed");
@@ -128,6 +144,21 @@ try {
   await page.waitForSelector(".player #fake-yt");
   await page.waitForFunction(() => (window.ytCalls || []).filter((c) => c === "play").length >= 2);
   await press("right");
+  // The volume of the last trailer is back; the controller changes it, and mute survives a reload.
+  if ((await sound()).join() !== "70,false,70,volume") throw new Error("volume not remembered: " + (await sound()));
+  await press("up");
+  await press("x");
+  if ((await sound()).join() !== "80,true,80,mute") throw new Error("pad volume/mute: " + (await sound()));
+  await press("b");
+  await page.waitForFunction(() => !document.querySelector(".player"));
+  await page.reload();
+  await page.waitForSelector("#film-title:not(:empty)");
+  await page.waitForSelector("#pad-indicator:not([hidden])");
+  await press("y");
+  await page.waitForFunction(() => (window.ytCalls || []).includes("play"));
+  if ((await sound()).join() !== "80,true,80,mute") throw new Error("sound lost after reload: " + (await sound()));
+  await press("x");
+  if ((await sound()).join() !== "80,false,80,volume") throw new Error("pad unmute: " + (await sound()));
   await press("b");
   await page.waitForFunction(() => !document.querySelector(".player"));
   // Select shows the controller help.

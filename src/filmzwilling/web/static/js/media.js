@@ -32,6 +32,14 @@ export function trailerLabels(trailers) {
 
 export const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
 
+/** Saved trailer sound (JSON from localStorage) -> { volume: 0..100, muted }; default: full, on. */
+export function parseSound(raw) {
+  let saved = null;
+  try { saved = JSON.parse(raw); } catch { /* broken entry: use the default */ }
+  const volume = saved && Number.isFinite(saved.volume) ? clamp(Math.round(saved.volume), 0, 100) : 100;
+  return { volume, muted: Boolean(saved && saved.muted === true) };
+}
+
 /** New playback position after seeking by `delta` seconds, kept inside [0, duration]. */
 export function seekTarget(current, delta, duration) {
   const end = Number.isFinite(duration) && duration > 0 ? duration : Infinity;

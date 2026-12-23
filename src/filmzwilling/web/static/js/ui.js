@@ -19,7 +19,9 @@ export function icon(name, cls = "") {
 /** Swap an <svg class="i"> icon in place. */
 export function setIcon(svg, name) {
   const use = svg && svg.querySelector("use");
-  if (use) use.setAttribute("href", `/static/icons.svg#${name}`);
+  const href = `/static/icons.svg#${name}`;
+  // Writing the same href again makes the browser rebuild the icon, which shows as flicker.
+  if (use && use.getAttribute("href") !== href) use.setAttribute("href", href);
 }
 
 /** Fade an <img> to a new source once it has loaded (no flash of an empty image). */
