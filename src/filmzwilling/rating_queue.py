@@ -2,7 +2,8 @@
 
 Order: (1) own profiles, watched to the end, newest first; (2) own profiles, abandoned, unclear or
 unknown; (3) family profiles; (4) MovieLens films by number of ratings until `queue_size` films
-from source 4 are part of the queue. Deferred films ("Später") move to the end.
+from source 4 are part of the queue. Once the taste model has run, source 4 is asked in its order
+(most informative first) instead of by popularity. Deferred films ("Später") move to the end.
 """
 
 from __future__ import annotations
@@ -23,6 +24,10 @@ SOURCE_OWN_FINISHED = 1
 SOURCE_OWN_OTHER = 2
 SOURCE_FAMILY = 3
 SOURCE_POPULAR = 4
+
+# This many of the most informative open films carry a hint on their card.
+TASTE_HINTS = 25
+TASTE_HINT = {"kind": "taste", "text": "Verrät viel über deinen Geschmack"}
 
 SOURCE_LABELS = {
     "netflix": "Netflix",
@@ -136,6 +141,18 @@ def _desc(value: str | None) -> tuple[int, str]:
     return (0, inverted)
 
 
+def _by_information(
+    popular: list[QueueEntry], order: list[int], done: set[int]
+) -> list[QueueEntry]:
+    """Films ranked by the taste model first, the rest stays in popularity order."""
+    rank = {film_id: i for i, film_id in enumerate(order)}
+    result = sorted(popular, key=lambda e: rank.get(e.film_id, len(rank)))
+    asked = [e for e in result if e.film_id in rank and e.film_id not in done]
+    for entry in asked[:TASTE_HINTS]:
+        entry.hints.append(dict(TASTE_HINT))
+    return result
+
+
 def build_queue(repo: Any, *, include_done: bool = False) -> list[QueueEntry]:
     """Ordered queue (sources 1-4, deferred films at the end, no duplicates).
 
@@ -159,7 +176,7 @@ def build_queue(repo: Any, *, include_done: bool = False) -> list[QueueEntry]:
             seen.add(film_id)
             if len(popular) >= settings.queue_size:
                 break
-    entries = imported + popular
+    entries = imported + _by_information(popular, repo.question_order(), done)
     if not include_done:
         entries = [e for e in entries if e.film_id not in done]
     deferred = repo.deferred_order()
