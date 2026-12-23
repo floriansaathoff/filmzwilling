@@ -33,8 +33,9 @@ Internet ──443/80──> nginx (TLS von certbot, HSTS) ──127.0.0.1:3001�
 | Netz | App nur auf `127.0.0.1`, nginx setzt `X-Forwarded-For` neu statt anzuhängen |
 | Server | ufw (22, 80, 443), optional `deploy/harden.sh` für SSH nur mit Schlüssel, fail2ban, automatische Updates |
 
-Bewusst offen: Es gibt nur ein Passwort und keine Nutzerverwaltung, weil die App für eine Person
-gedacht ist. Ein neuer `FILMZWILLING_SECRET_KEY` (oder das Löschen von `data/secret_key`) meldet
+Bewusst offen: Es gibt nur ein gemeinsames Passwort. Es schützt die Seite nach außen; dahinter
+trennen Profile mit vierstelliger PIN die Leute im Haushalt. Eine PIN allein wäre im Internet zu
+schwach (10.000 Möglichkeiten), auch mit der Sperre nach 5 Fehlversuchen. Ein neuer `FILMZWILLING_SECRET_KEY` (oder das Löschen von `data/secret_key`) meldet
 alle Geräte ab.
 
 ## Voraussetzungen
@@ -169,6 +170,13 @@ Importdateien vorher nach `data/imports/` kopieren und mit
 **Backups.** Bei jedem Start legt die App `data/backups/ratings-DATUM.csv` an. Zusätzlich
 `data/filmzwilling.sqlite` regelmäßig vom Server holen: auf dem Server mit `sudo cp` nach `/tmp`
 kopieren, dann vom eigenen Rechner aus per `scp`.
+
+**Profile (Datenbank-Umstellung).** Beim ersten Start mit Profilen baut die App die Datenbank um und
+legt vorher die Kopie `data/filmzwilling-schema-v2.sqlite.bak` an. Zurück zur alten Version: App
+stoppen, `filmzwilling.sqlite` samt `-wal` und `-shm` weglegen, die Kopie in `filmzwilling.sqlite`
+umbenennen, alten Stand auschecken. Läuft alles, kann die Kopie weg.
+
+**PIN vergessen:** `sudo -u filmzwilling .venv/bin/filmzwilling reset-pin NAME`
 
 **Passwort ändern:** neuen Hash erzeugen, in `.env` eintragen, App neu starten.
 **Alle Geräte abmelden:** `data/secret_key` löschen und App neu starten.

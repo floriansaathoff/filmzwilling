@@ -22,6 +22,10 @@ HASH_ITERATIONS = 600_000
 SESSION_COOKIE = "fz_session"
 SESSION_SECONDS = 90 * 24 * 3600
 SECRET_FILE = "secret_key"
+PROFILE_COOKIE = "fz_profile"
+PROFILE_SECONDS = 12 * 3600
+PIN_FAILURES = 5
+PIN_WINDOW = 300.0
 
 CONTENT_SECURITY_POLICY = "; ".join(
     [
@@ -120,6 +124,41 @@ class SessionSigner:
         if not expiry.isdigit() or not hmac.compare_digest(signature, self._sign(expiry)):
             return False
         return int(expiry) > (time.time() if now is None else now)
+
+
+class ProfileSigner:
+    """Profile tokens `<expiry>.<profile id>.<hmac>`.
+
+    The signature also covers the profile's PIN hash: a changed PIN ends all other sessions.
+    """
+
+    def __init__(self, key: bytes, lifetime: int = PROFILE_SECONDS) -> None:
+        self._key = key
+        self.lifetime = lifetime
+
+    def _sign(self, expiry: str, profile_id: int, pin_hash: str) -> str:
+        payload = f"profile|{expiry}|{profile_id}|{pin_hash}"
+        return _b64(hmac.new(self._key, payload.encode("utf-8"), hashlib.sha256).digest())
+
+    def issue(self, profile_id: int, pin_hash: str, now: float | None = None) -> str:
+        expiry = str(int((time.time() if now is None else now) + self.lifetime))
+        return f"{expiry}.{profile_id}.{self._sign(expiry, profile_id, pin_hash)}"
+
+    def read(
+        self, token: str | None, pin_hashes: dict[int, str | None], now: float | None = None
+    ) -> tuple[int, int] | None:
+        """(profile id, seconds left) of a valid token, else None."""
+        parts = (token or "").split(".")
+        if len(parts) != 3 or not all(p.isascii() and p.isdigit() for p in parts[:2]):
+            return None
+        expiry, profile_id = parts[0], int(parts[1])
+        pin_hash = pin_hashes.get(profile_id)
+        if pin_hash is None or not hmac.compare_digest(
+            parts[2].encode("utf-8"), self._sign(expiry, profile_id, pin_hash).encode("ascii")
+        ):
+            return None
+        left = int(expiry) - int(time.time() if now is None else now)
+        return (profile_id, left) if left > 0 else None
 
 
 class LoginLimiter:

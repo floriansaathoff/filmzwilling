@@ -149,7 +149,125 @@ CREATE INDEX IF NOT EXISTS idx_recommendations_rank ON recommendations(rank);
 CREATE INDEX IF NOT EXISTS idx_offers_film ON film_offers(film_id);
 """
 
-MIGRATIONS: list[tuple[int, str]] = [(1, SCHEMA_V1), (2, SCHEMA_V2)]
+# App profiles. Everything stored so far belongs to one person and moves to profile 1, named
+# after the first own import profile if one was chosen. `settings` keeps only shared values.
+SCHEMA_V3 = """
+CREATE TABLE profiles (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL UNIQUE COLLATE NOCASE,
+    color INTEGER NOT NULL DEFAULT 0,
+    pin_hash TEXT,
+    created_at TEXT NOT NULL
+);
+INSERT INTO profiles (id, name, color, created_at) VALUES (
+    1,
+    COALESCE(
+        (SELECT NULLIF(TRIM(SUBSTR(json_extract(value, '$[0]'), 1, 20)), '')
+         FROM settings WHERE key = 'my_profiles'),
+        'Florian'
+    ),
+    0,
+    datetime('now')
+);
+
+CREATE TABLE profile_settings (
+    profile_id INTEGER NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+    key TEXT NOT NULL,
+    value TEXT NOT NULL,
+    PRIMARY KEY (profile_id, key)
+);
+INSERT INTO profile_settings SELECT 1, key, value FROM settings WHERE key <> 'demo_mode';
+DELETE FROM settings WHERE key <> 'demo_mode';
+
+ALTER TABLE ratings RENAME TO ratings_v2;
+CREATE TABLE ratings (
+    profile_id INTEGER NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+    film_id INTEGER NOT NULL REFERENCES films(id) ON DELETE CASCADE,
+    score INTEGER NOT NULL CHECK (score BETWEEN 0 AND 10),
+    rated_at TEXT NOT NULL,
+    PRIMARY KEY (profile_id, film_id)
+);
+INSERT INTO ratings SELECT 1, film_id, score, rated_at FROM ratings_v2;
+DROP TABLE ratings_v2;
+
+ALTER TABLE film_status RENAME TO film_status_v2;
+CREATE TABLE film_status (
+    profile_id INTEGER NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+    film_id INTEGER NOT NULL REFERENCES films(id) ON DELETE CASCADE,
+    status TEXT NOT NULL CHECK (status IN ('not_seen', 'not_interested')),
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY (profile_id, film_id)
+);
+INSERT INTO film_status SELECT 1, film_id, status, updated_at FROM film_status_v2;
+DROP TABLE film_status_v2;
+
+ALTER TABLE deferred RENAME TO deferred_v2;
+CREATE TABLE deferred (
+    profile_id INTEGER NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+    film_id INTEGER NOT NULL REFERENCES films(id) ON DELETE CASCADE,
+    seq INTEGER NOT NULL,
+    PRIMARY KEY (profile_id, film_id)
+);
+INSERT INTO deferred SELECT 1, film_id, seq FROM deferred_v2;
+DROP TABLE deferred_v2;
+
+ALTER TABLE actions RENAME TO actions_v2;
+CREATE TABLE actions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    profile_id INTEGER NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+    film_id INTEGER NOT NULL,
+    action TEXT NOT NULL,
+    prev TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+INSERT INTO actions SELECT id, 1, film_id, action, prev, created_at FROM actions_v2;
+DROP TABLE actions_v2;
+CREATE INDEX idx_actions_profile ON actions(profile_id, id);
+
+ALTER TABLE recommendations RENAME TO recommendations_v2;
+DROP INDEX idx_recommendations_rank;
+CREATE TABLE recommendations (
+    profile_id INTEGER NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+    movielens_id INTEGER NOT NULL,
+    film_id INTEGER,
+    score REAL NOT NULL,
+    support INTEGER NOT NULL,
+    twin_mean REAL NOT NULL,
+    rank INTEGER NOT NULL,
+    PRIMARY KEY (profile_id, movielens_id)
+);
+INSERT INTO recommendations
+    SELECT 1, movielens_id, film_id, score, support, twin_mean, rank FROM recommendations_v2;
+DROP TABLE recommendations_v2;
+CREATE INDEX idx_recommendations_rank ON recommendations(profile_id, rank);
+
+ALTER TABLE twins RENAME TO twins_v2;
+CREATE TABLE twins (
+    profile_id INTEGER NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+    rank INTEGER NOT NULL,
+    ml_user_id INTEGER NOT NULL,
+    similarity REAL NOT NULL,
+    overlap INTEGER NOT NULL,
+    top_movies TEXT NOT NULL,
+    PRIMARY KEY (profile_id, rank)
+);
+INSERT INTO twins SELECT 1, rank, ml_user_id, similarity, overlap, top_movies FROM twins_v2;
+DROP TABLE twins_v2;
+
+ALTER TABLE new_releases RENAME TO new_releases_v2;
+CREATE TABLE new_releases (
+    profile_id INTEGER NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+    film_id INTEGER NOT NULL REFERENCES films(id) ON DELETE CASCADE,
+    rank INTEGER NOT NULL,
+    fetched_at TEXT NOT NULL,
+    PRIMARY KEY (profile_id, film_id)
+);
+INSERT INTO new_releases SELECT 1, film_id, rank, fetched_at FROM new_releases_v2;
+DROP TABLE new_releases_v2;
+"""
+
+MIGRATIONS: list[tuple[int, str]] = [(1, SCHEMA_V1), (2, SCHEMA_V2), (3, SCHEMA_V3)]
+FIRST_PROFILE_ID = 1
 
 
 def _py_lower(value: object) -> str | None:
@@ -174,16 +292,42 @@ def schema_version(conn: sqlite3.Connection) -> int:
 
 
 def migrate(conn: sqlite3.Connection) -> int:
-    """Apply all pending migrations; idempotent. Returns the resulting version."""
+    """Apply all pending migrations; idempotent. Returns the resulting version.
+
+    Each migration and its version number are one transaction: it applies fully or not at all.
+    """
     current = schema_version(conn)
     for version, sql in MIGRATIONS:
         if version <= current:
             continue
-        conn.executescript(sql)
-        conn.execute(f"PRAGMA user_version = {int(version)}")
-        conn.commit()
+        try:
+            conn.executescript(
+                f"BEGIN IMMEDIATE;\n{sql}\nPRAGMA user_version = {int(version)};\nCOMMIT;"
+            )
+        except BaseException:
+            conn.rollback()
+            raise
         current = version
     return current
+
+
+def backup_before_migration(conn: sqlite3.Connection, path: Path) -> Path | None:
+    """Copy an existing database next to itself before its structure changes."""
+    version = schema_version(conn)
+    if version == 0 or version >= MIGRATIONS[-1][0]:
+        return None
+    target = path.with_name(f"{path.stem}-schema-v{version}.sqlite.bak")
+    if target.exists():
+        return target
+    partial = target.with_suffix(".part")
+    partial.unlink(missing_ok=True)
+    copy = sqlite3.connect(partial)
+    try:
+        conn.backup(copy)
+    finally:
+        copy.close()
+    partial.replace(target)
+    return target
 
 
 class Database:
@@ -198,6 +342,7 @@ class Database:
         with self._lock:
             conn = connect(self.path)
             try:
+                backup_before_migration(conn, self.path)
                 version = migrate(conn)
             finally:
                 conn.close()

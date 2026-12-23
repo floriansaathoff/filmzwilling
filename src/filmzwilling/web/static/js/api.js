@@ -6,10 +6,16 @@ export async function api(method, url, body, { keepalive = false } = {}) {
     options.headers["Content-Type"] = "application/json";
     options.body = JSON.stringify(body);
   }
+  // The profile this page was opened with: after a switch in another tab the server refuses
+  // instead of writing into the wrong profile.
+  const profile = document.body.dataset.profile;
+  if (profile) options.headers["X-Profile"] = profile;
   const response = await fetch(url, options);
   let data = null;
   try { data = await response.json(); } catch { data = null; }
   if (!response.ok) {
+    if (data?.reload) location.reload();
+    else if (data?.redirect) location.href = `${data.redirect}?next=${encodeURIComponent(location.pathname + location.search)}`;
     const detail = data && data.detail;
     const message = typeof detail === "string" ? detail : `Fehler ${response.status}`;
     const error = new Error(message);

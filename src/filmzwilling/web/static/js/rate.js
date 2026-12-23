@@ -237,7 +237,7 @@ function flushWithBeacon() {
   const pending = queue.pending;
   if (!pending.length || !navigator.sendBeacon) return;
   const actions = pending.map((r) => ({ type: r.type, ...r.body }));
-  navigator.sendBeacon("/api/actions", new Blob([JSON.stringify({ actions })], { type: "application/json" }));
+  navigator.sendBeacon(`/api/actions?_profile=${document.body.dataset.profile || ""}`, new Blob([JSON.stringify({ actions })], { type: "application/json" }));
 }
 window.addEventListener("pagehide", flushWithBeacon);
 document.addEventListener("visibilitychange", () => {

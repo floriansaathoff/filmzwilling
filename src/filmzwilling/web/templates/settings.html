@@ -18,10 +18,22 @@
     <span class="btn-round ds-entry-go">{{ icon("open") }}</span>
   </a>
 
+  <section class="settings-card glass-panel profile-card">
+    <span class="avatar avatar-{{ profile.color }}" aria-hidden="true">{{ profile.name[:1] | upper }}</span>
+    <div>
+      <h2>Profil {{ profile.name }}</h2>
+      <p class="muted">Bewertungen, Zwillinge, Empfehlungen und diese Einstellungen gehören nur zu diesem Profil.</p>
+    </div>
+    <div class="profile-card-actions">
+      <a class="button" href="/profil?next=/einstellungen">{{ icon("twins") }}Wechseln oder hinzufügen</a>
+      <a class="button secondary" href="/profil?edit=1&next=/einstellungen">{{ icon("tune") }}Name und PIN</a>
+    </div>
+  </section>
+
   <form id="settings-form" class="settings-form">
     <section class="settings-card glass-panel">
-      <h2>Meine Profile</h2>
-      <p class="muted">Welche importierten Profile bist du? Ohne Auswahl zählen alle Profile als deine.</p>
+      <h2>Importierte Sehverläufe</h2>
+      <p class="muted">Welche importierten Netflix- oder Prime-Profile bist du? {% if imports_opt_in %}Ohne Auswahl kommen keine Filme aus Sehverläufen in deine Warteschlange.{% else %}Ohne Auswahl zählen alle als deine.{% endif %}</p>
       <div id="profiles" class="chip-row"></div>
     </section>
     <section class="settings-card glass-panel">

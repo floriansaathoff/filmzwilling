@@ -16,6 +16,13 @@ export function icon(name, cls = "") {
   return svg;
 }
 
+/** Move the focus from a page script, with the controller's focus ring in controller mode. */
+export function padFocus(node) {
+  document.querySelectorAll(".pad-focus").forEach((n) => n.classList.remove("pad-focus"));
+  node.focus({ preventScroll: true });
+  if (document.body.classList.contains("pad-mode")) node.classList.add("pad-focus");
+}
+
 /** Swap an <svg class="i"> icon in place. */
 export function setIcon(svg, name) {
   const use = svg && svg.querySelector("use");

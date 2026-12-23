@@ -70,6 +70,8 @@ def _imported_entries(repo: Any) -> list[QueueEntry]:
     film_for_tmdb = repo.film_ids_for_tmdb({e.tmdb_id for e in events})
     films = repo.get_films(film_for_tmdb.values())
     settings = repo.get_user_settings()
+    if settings.imports_opt_in and not settings.my_profiles:
+        return []
     mine = set(settings.my_profiles) or {e.profile for e in events}
 
     grouped: dict[int, list[Any]] = {}

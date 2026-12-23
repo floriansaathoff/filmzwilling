@@ -93,7 +93,8 @@ Warteschlange. Ohne `--limit` sind das gut 1000 Filme, bei 20 Anfragen pro Sekun
 etwa eine Minute. Die Daten werden 30 Tage (Anbieter 7 Tage) zwischengespeichert.
 
 Beim Start von `serve` legt die App ein Backup deiner Bewertungen unter
-`data/backups/ratings-JJJJ-MM-TT.csv` an und behält die letzten 14.
+`data/backups/ratings-JJJJ-MM-TT.csv` an und behält die letzten 14 (weitere Profile:
+`ratings-profilN-…`).
 
 Danach in den Einstellungen festlegen, welche importierten Profile deine sind. Die übrigen gelten
 als Familienprofile und kommen in der Warteschlange später dran.
@@ -238,6 +239,27 @@ Lautstärke und Stummschaltung merkt sich der Browser für den nächsten Trailer
 Ohne Netz (oder im Demo-Modus) gibt es keine Trailer. Manche Studios verbieten das Einbetten;
 dann springt der Player zum nächsten Trailer oder bietet als letzten Ausweg den Link zu YouTube an.
 
+## Profile
+
+Mehrere Leute können dieselbe App benutzen. Jedes Profil hat eigene Bewertungen, Zwillinge,
+Empfehlungen, Neuerscheinungen und Einstellungen; Filme, Anbieter und importierte Sehverläufe
+liegen nur einmal in der Datenbank.
+
+- **Erstes Mal:** Deine bisherigen Bewertungen gehören zum ersten Profil. Solange es allein ist und
+  keine PIN hat, öffnet sich die App wie bisher. Ein Klick auf das Profilbild oben rechts führt zu
+  „Wer schaut?“; dort legst du deine vierstellige PIN fest und fügst danach weitere Profile hinzu.
+- **Wechseln:** Profilbild oben rechts, Profil wählen, PIN eingeben. Nach 12 Stunden ohne neue Seite
+  oder nach dem Schließen des Browsers fragt die App wieder. Nach 5 falschen PINs ist das Profil
+  für 5 Minuten gesperrt.
+- **Name, Farbe, PIN, Löschen:** Einstellungen → „Name und PIN“. Das erste Profil lässt sich nicht
+  löschen. Beim Löschen bleiben die Bewertungen als CSV in `data/backups/`.
+- **PIN vergessen:** `filmzwilling reset-pin NAME` entfernt sie, die App fragt dann nach einer neuen.
+- **Sehverläufe:** Neue Profile bekommen Filme aus importierten Verläufen erst, wenn sie unter
+  Einstellungen → „Importierte Sehverläufe“ ihr Netflix- oder Prime-Profil wählen.
+
+Mit dem Controller: Steuerkreuz und A auf dem Ziffernfeld, X löscht eine Ziffer, B geht zurück. Für
+den Namen öffnet A im Textfeld die Bildschirmtastatur.
+
 ## Controller
 
 Ein Gamepad (Xbox, PlayStation, Switch Pro, alles mit Standard-Belegung im Browser) wird
@@ -350,8 +372,10 @@ Bildschirmtastatur trotzdem ein.
 | `filmzwilling check "Titel" [--year J]` | Film in MovieLens? Rang? In der Warteschlange? |
 | `filmzwilling export-ratings DATEI` | Bewertungen als CSV |
 | `filmzwilling demo [--no-serve]` | Demo mit synthetischen Daten |
+| `filmzwilling reset-pin NAME` | vergessene PIN eines Profils entfernen |
 | `filmzwilling hash-password` | Passwort-Hash für den Login auf einem Server |
 
+`recommend`, `evaluate` und `export-ratings` nehmen `--profile NAME` (Standard: das erste Profil).
 Alle Befehle nehmen `--data-dir`. Standard ist `./data` oder `FILMZWILLING_DATA_DIR`.
 
 ## Auf einem eigenen Server

@@ -1,6 +1,7 @@
 # CLAUDE.md für Filmzwilling
 
-Persönliche Film-Empfehlungs-App für eine Person (Florian), läuft lokal. Empfehlungen per
+Persönliche Film-Empfehlungs-App für Florian und seinen Haushalt (Profile mit PIN), lokal oder auf
+einem Server. Empfehlungen per
 user-based Collaborative Filtering („Geschmackszwillinge“) auf MovieLens 32M, Metadaten und
 Streaming-Anbieter für Deutschland über TMDB. Oberfläche, README und Doku auf Deutsch; Code,
 Bezeichner und Commit-Messages auf Englisch.
@@ -76,6 +77,9 @@ filmzwilling demo                               # App mit synthetischen Daten, o
   Keine npm-Abhängigkeiten, kein Build-Schritt.
 - Servermodus: Ist `FILMZWILLING_PASSWORD_HASH` gesetzt, verlangt die App einen Login. Die CSP
   verbietet Inline-Skripte und `on…`-Attribute; neue externe Quellen in `security.py` eintragen.
+- Profile: Persönliche Tabellen haben `profile_id`, SQL darauf filtert immer nach `self.profile_id`.
+  Routen nehmen `svc: Svc` (Service des aktiven Profils), nie einen gemeinsamen Service. Neue
+  Einstellungen gehören automatisch zum Profil, außer sie stehen in `GLOBAL_SETTINGS`.
 - ruff (Zeilenlänge 100) und mypy müssen sauber bleiben, Coverage mindestens 90 %.
 
 ## Stand
