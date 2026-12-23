@@ -412,3 +412,39 @@ oder „[4K UHD]“ werden vor der Suche entfernt. TMDB-Ergebnisse mit `media_ty
   anderen Tab lehnt der Server ab (409) und die Seite lädt neu, statt ins falsche Profil zu schreiben.
 - **Importe sind für neue Profile aus**, bis sie ihr eigenes Netflix- oder Prime-Profil wählen. Sonst
   finge jedes neue Profil mit Florians Sehverlauf an.
+
+## Lernendes Modell statt reinem Zwillingsschnitt (23.12.2026)
+
+Die Note kommt jetzt aus `taste.py`, einem Gauß-Prozess über Filme. Zwei Filme gelten als verwandt,
+wenn MovieLens-Nutzer bei beiden in dieselbe Richtung vom eigenen Schnitt abweichen (geschrumpfte
+Kovarianz) und wenn dieselben Leute sie schauen. Die Zwillinge bleiben für die Zwillingsseite, die
+Mindestzahl (`min_support`) und den Begründungstext.
+
+5-fache Kreuzvalidierung auf 272 eigenen Noten (Skala 0 bis 10, Mittel über 5 Aufteilungen):
+
+| Modell | RMSE | Spearman |
+|---|---|---|
+| eigener Schnitt für alle Filme | 1,36 | – |
+| Zwillinge (bisher) | 1,14 | 0,48 |
+| Gauß-Prozess (neu) | 1,01 | 0,62 |
+
+- Der Gewinn gegenüber den Zwillingen liegt bei 0,13 (95-%-Bootstrap-Intervall 0,08 bis 0,19).
+- Die Parameter sind auf 240 zufälligen MovieLens-Nutzern mit 150 bis 450 Bewertungen eingestellt,
+  die dafür aus den Trainingsdaten entfernt wurden, nicht auf den eigenen Noten. Dort sinkt der RMSE
+  von 1,72 auf 1,57, und 90 % der Nutzer bekommen bessere Prognosen.
+- **Nicht eingebaut, weil ohne Gewinn:** Beimischen der Zwillinge, Genres, Regie, Drehbuch, Cast,
+  TMDB-Schlagwörter, Studios und TMDB-Note. Alle ändern den RMSE um höchstens 0,01. Filmreihen lagen
+  bei 0,005 und damit im Rauschen. Was diese Angaben verraten, steckt schon in den Bewertungen.
+- Die Schrumpfung hat einen festen Sockel (200 Nutzer), sonst überwiegt bei kleinen Datensätzen wie
+  der Demo das Rauschen.
+- Eine Neuberechnung mit MovieLens 32M dauert rund 10 statt 2 Sekunden und läuft im Hintergrund.
+  Ergebnisse eines älteren Modells (`model` in `recs_meta`) ersetzt die App beim nächsten Aufruf von
+  allein.
+
+**Fragen, die viel verraten.** Die beliebten Filme der Warteschlange kommen in der Reihenfolge
+„Chance, dass du ihn gesehen hast“ mal „wie viel die Note über alle offenen Filme verrät“. Die Chance
+lernt die App aus „bewertet“ und „nicht gesehen“ (Kreuzvalidierung: AUC 0,92, reine Beliebtheit 0,67).
+In der Simulation mit 100 Nutzern (40 Startnoten) brachten 20 gezielte Fragen so viel wie rund 40 in
+der Reihenfolge der Beliebtheit. Die ersten 25 tragen den Hinweis „Verrät viel über deinen
+Geschmack“. Importierte Filme und „Später“ behalten ihren Platz. Neu sortiert wird bei jeder
+Neuberechnung.

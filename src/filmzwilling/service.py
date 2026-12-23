@@ -53,11 +53,17 @@ from filmzwilling.movielens import (
     parse_ml_title,
 )
 from filmzwilling.providers import default_provider_ids
-from filmzwilling.rating_queue import Progress, QueueEntry, build_queue, queue_progress
+from filmzwilling.rating_queue import (
+    SOURCE_POPULAR,
+    Progress,
+    QueueEntry,
+    build_queue,
+    queue_progress,
+)
 from filmzwilling.recommender import (
     Predictions,
     format_reason,
-    predict_all,
+    predict_with_taste,
     recommend,
     user_arrays,
 )
@@ -78,7 +84,7 @@ from filmzwilling.scale import (
     from_ml_array,
     validate_note,
 )
-from filmzwilling.similarity import compute_similarities
+from filmzwilling.taste import informative_order
 from filmzwilling.tmdb import (
     RELATED_KINDS,
     MovieDetails,
@@ -104,10 +110,15 @@ NEIGHBOR_COUNT = 10
 NEIGHBOR_MIN = 3
 NEIGHBOR_CONFIDENT = 6
 
+# Stored with every computation; results of an older model are recomputed in the background.
+MODEL_VERSION = "taste-1"
+
 NO_DATA_MESSAGE = "MovieLens-Daten fehlen. Bitte zuerst 'filmzwilling setup' ausführen."
 OFFLINE_MESSAGE = "TMDB ist nicht verfügbar (Offline- oder Demo-Modus)."
 # Films per round when TMDB details and providers are loaded for all recommendations.
 BACKFILL_BATCH = 500
+# At most this many open (and this many unseen) films are weighed when picking questions.
+QUESTION_POOL = 1500
 # While TMDB data streams in, the filter list is rebuilt in the background at most this often.
 ITEMS_REBUILD_SECONDS = 15.0
 NOT_FOUND_NOTE = "Nicht in MovieLens gefunden."
@@ -376,6 +387,7 @@ class FilmService:
         }
 
     def queue_items(self, limit: int = 20, offset: int = 0) -> list[dict[str, Any]]:
+        self._refresh_old_model()
         entries = build_queue(self.repo)
         window = entries[offset : offset + limit]
         films = self.repo.get_films(e.film_id for e in window)
@@ -465,9 +477,11 @@ class FilmService:
                 "n_twins": len(result.twins),
                 "count": len(stored),
                 "duration_seconds": round(duration, 2),
+                "model": MODEL_VERSION,
             }
             self.repo.save_recommendations(stored, meta)
             self.repo.save_twins(self._twin_rows(data, ratings, result.twins, ml_map))
+            self.repo.save_question_order(self._question_order(data, ratings, statuses))
             self._items_cache = None
             if result.predictions is not None:
                 self._model = (str(meta["computed_at"]), result.predictions)
@@ -481,6 +495,43 @@ class FilmService:
             "n_twins": len(result.twins),
             "duration": round(duration, 2),
         }
+
+    def _question_order(
+        self, data: ProcessedData, ratings: dict[int, int], statuses: dict[int, str]
+    ) -> list[int]:
+        """Film ids of the open popular queue films, most informative question first."""
+        entries = [e for e in build_queue(self.repo) if e.source == SOURCE_POPULAR]
+        not_seen = [f for f, s in statuses.items() if s == "not_seen"]
+        films = self.repo.get_films([e.film_id for e in entries] + not_seen)
+        index = data.movie_index
+
+        def columns(film_ids: Iterable[int]) -> dict[int, int]:
+            return {
+                index[film.movielens_id]: film_id
+                for film_id in film_ids
+                if (film := films.get(film_id)) is not None and film.movielens_id in index
+            }
+
+        rated, _ = user_arrays(data, ratings)
+        pool = columns([e.film_id for e in entries][:QUESTION_POOL])
+        missed = [c for c in columns(not_seen) if c not in set(rated.tolist())]
+        missed.sort(key=lambda c: -int(data.movie_counts[c]))
+        order = informative_order(
+            data,
+            rated,
+            np.array(missed[:QUESTION_POOL], dtype=np.int64),
+            np.array(list(pool), dtype=np.int64),
+            self.config,
+        )
+        return [pool[int(c)] for c in order]
+
+    def _refresh_old_model(self) -> None:
+        """Recompute in the background if the stored results come from an older model."""
+        meta = self.repo.get_setting("recs_meta")
+        if meta is None or meta.get("model") == MODEL_VERSION or self.data() is None:
+            return
+        if self.repo.count_ratings() >= self.config.min_own_ratings:
+            self._run_in_background("recompute", self.recompute)
 
     def _twin_rows(
         self, data: ProcessedData, ratings: dict[int, int], twins: Any, ml_map: dict[int, int]
@@ -671,6 +722,9 @@ class FilmService:
         if meta is None:
             self.recompute()
             meta = self.repo.get_setting("recs_meta") or {}
+        self._refresh_old_model()
+        if self._model is None and not self._running("recompute"):
+            self.warm_predictions()  # after a restart, so that the first search does not wait
         excluded = self._excluded_film_ids()
         items = [i for i in self.recommendation_items() if i.film_id not in excluded]
         chosen = apply_filters(items, flt)
@@ -975,9 +1029,7 @@ class FilmService:
                 return model[1]
             data = self.require_data()
             cols, vals = user_arrays(data, self.repo.ratings_for_cf())
-            user_mean = float(vals.mean()) if vals.size else data.global_mean
-            twins = compute_similarities(data.matrix, cols, vals, self.config)
-            pred = predict_all(data, twins, user_mean, self.config)
+            _, pred = predict_with_taste(data, cols, vals, self.config)
             self._model = (key, pred)
             return pred
 

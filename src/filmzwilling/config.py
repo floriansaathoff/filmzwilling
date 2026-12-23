@@ -21,6 +21,16 @@ class RecommenderConfig:
     min_own_ratings: int = 30
     recompute_after_new_ratings: int = 25
     provider_candidates: int = 3000
+    # Learned taste model (taste.py), tuned on 240 MovieLens users, not on the own ratings.
+    taste_bias_prior: float = 10.0
+    # Common raters at which a covariance counts half: a floor plus a share of all users.
+    taste_shrinkage_users: float = 200.0
+    taste_shrinkage_share: float = 0.02
+    taste_covariance_weight: float = 4.0
+    taste_cowatch_weight: float = 1.0
+    taste_bias_variance: float = 0.3
+    taste_mean_variance: float = 0.05
+    taste_noise: float = 0.5
 
 
 @dataclass(frozen=True)

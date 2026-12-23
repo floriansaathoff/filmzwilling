@@ -15,6 +15,7 @@ from filmzwilling.movielens import ProcessedData
 from filmzwilling.recommender import predict_all, user_arrays
 from filmzwilling.scale import from_ml_array
 from filmzwilling.similarity import compute_similarities
+from filmzwilling.taste import ItemKernel, item_kernel, predict_from_kernel
 
 
 @dataclass(frozen=True)
@@ -53,19 +54,42 @@ def predict_hidden(
     hidden_ids: list[int],
     config: RecommenderConfig,
     exclude_users: NDArray[np.int64] | None = None,
+    kernel: tuple[NDArray[np.int64], ItemKernel] | None = None,
 ) -> tuple[NDArray[np.float64], NDArray[np.float64], NDArray[np.bool_]]:
-    """Return (model predictions, baseline predictions, has_support) on the 0–10 scale."""
+    """Return (model predictions, baseline predictions, has_support) on the 0–10 scale.
+
+    `kernel` (film columns, sorted, and their kernel) spares rebuilding it for every fold; it holds
+    MovieLens data only, never the own ratings, so nothing leaks into the hidden films.
+    """
     cols, vals = user_arrays(data, train)
     user_mean = float(vals.mean()) if vals.size else data.global_mean
     twins = compute_similarities(data.matrix, cols, vals, config, exclude_users)
-    pred = predict_all(data, twins, user_mean, config)
     index = data.movie_index
     hidden_cols = np.array([index[int(m)] for m in hidden_ids], dtype=np.int64)
-    has_support = pred.support[hidden_cols] >= config.min_support
-    model_ml = np.where(has_support, pred.final_pred[hidden_cols], pred.prior[hidden_cols])
+    pred = predict_all(data, twins, user_mean, config, columns=hidden_cols)
+    has_support = pred.support >= config.min_support
+    if cols.size:
+        if kernel is None:
+            kernel = _kernel_for(data, np.concatenate([cols, hidden_cols]), config, exclude_users)
+        known, items = kernel
+        model_ml = predict_from_kernel(
+            items, np.searchsorted(known, cols), vals, np.searchsorted(known, hidden_cols), config
+        )
+    else:
+        model_ml = pred.prior
     counts = data.movie_counts[hidden_cols]
     baseline_ml = np.where(counts > 0, data.movie_means[hidden_cols], data.global_mean)
     return from_ml_array(model_ml), from_ml_array(baseline_ml.astype(np.float64)), has_support
+
+
+def _kernel_for(
+    data: ProcessedData,
+    cols: NDArray[np.int64],
+    config: RecommenderConfig,
+    exclude_users: NDArray[np.int64] | None,
+) -> tuple[NDArray[np.int64], ItemKernel]:
+    known = np.unique(cols)
+    return known, item_kernel(data.matrix, known, config, exclude_users=exclude_users)
 
 
 def _metrics(
@@ -135,11 +159,13 @@ def cross_validate(
     model_parts: list[NDArray[np.float64]] = []
     base_parts: list[NDArray[np.float64]] = []
     has_parts: list[NDArray[np.bool_]] = []
+    all_cols, _ = user_arrays(data, {m: user_ratings[m] for m in items})
+    kernel = _kernel_for(data, all_cols, config, exclude_users)
     for fold in np.array_split(perm, folds):
         hidden = [items[i] for i in fold]
         hidden_set = set(hidden)
         train = {m: user_ratings[m] for m in items if m not in hidden_set}
-        model, baseline, has = predict_hidden(data, train, hidden, config, exclude_users)
+        model, baseline, has = predict_hidden(data, train, hidden, config, exclude_users, kernel)
         actual_parts.append(np.array([user_ratings[m] for m in hidden], dtype=np.float64))
         model_parts.append(model)
         base_parts.append(baseline)
