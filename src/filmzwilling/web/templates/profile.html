@@ -1,0 +1,8 @@
+{% extends "base.html" %}
+{% block title %}{{ "Profil bearbeiten" if edit else "Wer schaut?" }}{% endblock %}
+{% block content %}
+<section class="profile-stage" id="profile-app" aria-live="polite"
+  data-next="{{ next }}" data-colors="{{ colors }}" data-name-length="{{ name_length }}" data-first="{{ first_profile }}"
+  {% if profile %}data-current="{{ profile.id }}"{% endif %} {% if edit %}data-edit{% endif %}></section>
+{% endblock %}
+{% block scripts %}<script type="module" src="/static/js/profile.js?v={{ version }}"></script>{% endblock %}

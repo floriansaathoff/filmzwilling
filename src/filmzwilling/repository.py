@@ -9,7 +9,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from filmzwilling.db import Database
+from filmzwilling.db import FIRST_PROFILE_ID, Database
 from filmzwilling.genres import german_genres
 from filmzwilling.movielens import clean_ml_title
 from filmzwilling.scale import validate_note
@@ -22,6 +22,10 @@ STATUS_NOT_SEEN = "not_seen"
 STATUS_NOT_INTERESTED = "not_interested"
 DEFAULT_QUEUE_SIZE = 1000
 MAX_QUEUE_SIZE = 100_000
+MAX_PROFILES = 12
+MAX_PROFILE_NAME = 20
+# Everything else in get_setting/set_setting belongs to one profile.
+GLOBAL_SETTINGS = frozenset({"demo_mode"})
 
 FILM_COLUMNS = (
     "id, tmdb_id, movielens_id, ml_title, ml_year, ml_genres, ml_count, ml_mean, popularity_rank, "
@@ -101,6 +105,18 @@ class UserSettings:
     my_providers: list[int] | None
     queue_size: int = DEFAULT_QUEUE_SIZE
     excluded_genres: list[str] = field(default_factory=list)
+    # Added profiles: imports count only after picking the own ones (my_profiles).
+    imports_opt_in: bool = False
+
+
+@dataclass(frozen=True)
+class Profile:
+    """App profile ("Wer schaut?"), not to be confused with imported Netflix/Prime profiles."""
+
+    id: int
+    name: str
+    color: int
+    pin_hash: str | None
 
 
 @dataclass(frozen=True)
@@ -150,6 +166,13 @@ class StoredTwin:
     similarity: float
     overlap: int
     top_movies: list[dict[str, Any]]
+
+
+def clean_profile_name(name: str) -> str:
+    cleaned = " ".join(name.split())
+    if not cleaned or len(cleaned) > MAX_PROFILE_NAME:
+        raise ValueError(f"Der Name braucht 1 bis {MAX_PROFILE_NAME} Zeichen")
+    return cleaned
 
 
 def utcnow() -> datetime:
@@ -218,26 +241,124 @@ def _chunks(values: Sequence[int], size: int = 900) -> Iterable[Sequence[int]]:
 
 
 class Repository:
-    def __init__(self, db: Database, clock: Callable[[], datetime] = utcnow) -> None:
+    """SQL access for one app profile.
+
+    Films, offers, imports and the TMDB cache are shared; ratings, statuses, queue actions,
+    recommendations, twins, new releases and settings belong to `profile_id`.
+    """
+
+    def __init__(
+        self,
+        db: Database,
+        clock: Callable[[], datetime] = utcnow,
+        *,
+        profile_id: int = FIRST_PROFILE_ID,
+    ) -> None:
         self.db = db
         self.clock = clock
+        self.profile_id = profile_id
+
+    def for_profile(self, profile_id: int) -> Repository:
+        return Repository(self.db, self.clock, profile_id=profile_id)
 
     def _now(self) -> str:
         return _iso(self.clock()) or ""
 
+    # --- profiles -------------------------------------------------------------------------
+    def list_profiles(self) -> list[Profile]:
+        with self.db.connection() as conn:
+            rows = conn.execute("SELECT id, name, color, pin_hash FROM profiles ORDER BY id")
+            return [Profile(r[0], r[1], r[2], r[3]) for r in rows]
+
+    def get_profile(self, profile_id: int) -> Profile | None:
+        return next((p for p in self.list_profiles() if p.id == profile_id), None)
+
+    def create_profile(self, name: str, color: int, pin_hash: str) -> Profile:
+        """New profile without any ratings. Imported watch histories stay out of its queue until
+        the profile picks its own ones in the settings."""
+        name = clean_profile_name(name)
+        with self.db.connection() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            names = {str(r[0]).casefold() for r in conn.execute("SELECT name FROM profiles")}
+            if name.casefold() in names:
+                raise ValueError(f"Das Profil „{name}“ gibt es schon")
+            if len(names) >= MAX_PROFILES:
+                raise ValueError(f"Mehr als {MAX_PROFILES} Profile gehen nicht")
+            cur = conn.execute(
+                "INSERT INTO profiles (name, color, pin_hash, created_at) VALUES (?, ?, ?, ?)",
+                (name, int(color), pin_hash, self._now()),
+            )
+            profile_id = int(cur.lastrowid or 0)
+            conn.execute(
+                "INSERT INTO profile_settings (profile_id, key, value) "
+                "VALUES (?, 'imports_opt_in', 'true')",
+                (profile_id,),
+            )
+        return Profile(profile_id, name, int(color), pin_hash)
+
+    def update_profile(self, *, name: str | None = None, color: int | None = None) -> None:
+        """Rename or recolour this repository's own profile."""
+        with self.db.connection() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            if name is not None:
+                name = clean_profile_name(name)
+                others = conn.execute("SELECT name FROM profiles WHERE id <> ?", (self.profile_id,))
+                if name.casefold() in {str(r[0]).casefold() for r in others}:
+                    raise ValueError(f"Das Profil „{name}“ gibt es schon")
+                conn.execute("UPDATE profiles SET name = ? WHERE id = ?", (name, self.profile_id))
+            if color is not None:
+                conn.execute(
+                    "UPDATE profiles SET color = ? WHERE id = ?", (int(color), self.profile_id)
+                )
+
+    def set_pin_hash(self, pin_hash: str | None, *, only_if_unset: bool = False) -> bool:
+        """Store the PIN hash of this profile; False if `only_if_unset` and there is one."""
+        extra = " AND pin_hash IS NULL" if only_if_unset else ""
+        with self.db.connection() as conn:
+            cur = conn.execute(
+                f"UPDATE profiles SET pin_hash = ? WHERE id = ?{extra}",
+                (pin_hash, self.profile_id),
+            )
+            return cur.rowcount > 0
+
+    def delete_profile(self) -> None:
+        """Delete this profile with everything that belongs to it (foreign keys cascade)."""
+        if self.profile_id == FIRST_PROFILE_ID:
+            raise ValueError("Das erste Profil kann nicht gelöscht werden")
+        with self.db.connection() as conn:
+            conn.execute("DELETE FROM profiles WHERE id = ?", (self.profile_id,))
+
     # --- settings -------------------------------------------------------------------------
     def get_setting(self, key: str, default: Any = None) -> Any:
+        """Setting of this profile (GLOBAL_SETTINGS are shared by all profiles)."""
         with self.db.connection() as conn:
-            row = conn.execute("SELECT value FROM settings WHERE key = ?", (key,)).fetchone()
+            if key in GLOBAL_SETTINGS:
+                row = conn.execute("SELECT value FROM settings WHERE key = ?", (key,)).fetchone()
+            else:
+                row = conn.execute(
+                    "SELECT value FROM profile_settings WHERE profile_id = ? AND key = ?",
+                    (self.profile_id, key),
+                ).fetchone()
         return default if row is None else json.loads(row["value"])
 
     def set_setting(self, key: str, value: Any) -> None:
         with self.db.connection() as conn:
+            self._put_setting(conn, key, value)
+
+    def _put_setting(self, conn: sqlite3.Connection, key: str, value: Any) -> None:
+        text = json.dumps(value, ensure_ascii=False)
+        if key in GLOBAL_SETTINGS:
             conn.execute(
                 "INSERT INTO settings(key, value) VALUES (?, ?) "
                 "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-                (key, json.dumps(value, ensure_ascii=False)),
+                (key, text),
             )
+            return
+        conn.execute(
+            "INSERT INTO profile_settings(profile_id, key, value) VALUES (?, ?, ?) "
+            "ON CONFLICT(profile_id, key) DO UPDATE SET value = excluded.value",
+            (self.profile_id, key, text),
+        )
 
     def get_user_settings(self) -> UserSettings:
         return UserSettings(
@@ -245,6 +366,7 @@ class Repository:
             my_providers=self.get_setting("my_providers", None),
             queue_size=int(self.get_setting("queue_size", DEFAULT_QUEUE_SIZE)),
             excluded_genres=[str(g) for g in self.get_setting("excluded_genres", [])],
+            imports_opt_in=bool(self.get_setting("imports_opt_in", False)),
         )
 
     def update_user_settings(
@@ -587,13 +709,16 @@ class Repository:
             raise KeyError(f"Film {film_id} nicht gefunden")
 
     def _state(self, conn: sqlite3.Connection, film_id: int) -> dict[str, Any]:
+        key = (self.profile_id, film_id)
         rating = conn.execute(
-            "SELECT score, rated_at FROM ratings WHERE film_id = ?", (film_id,)
+            "SELECT score, rated_at FROM ratings WHERE profile_id = ? AND film_id = ?", key
         ).fetchone()
         status = conn.execute(
-            "SELECT status FROM film_status WHERE film_id = ?", (film_id,)
+            "SELECT status FROM film_status WHERE profile_id = ? AND film_id = ?", key
         ).fetchone()
-        deferred = conn.execute("SELECT seq FROM deferred WHERE film_id = ?", (film_id,)).fetchone()
+        deferred = conn.execute(
+            "SELECT seq FROM deferred WHERE profile_id = ? AND film_id = ?", key
+        ).fetchone()
         return {
             "score": None if rating is None else rating["score"],
             "rated_at": None if rating is None else rating["rated_at"],
@@ -603,8 +728,15 @@ class Repository:
 
     def _log(self, conn: sqlite3.Connection, film_id: int, action: str) -> None:
         conn.execute(
-            "INSERT INTO actions (film_id, action, prev, created_at) VALUES (?, ?, ?, ?)",
-            (film_id, action, json.dumps(self._state(conn, film_id)), self._now()),
+            "INSERT INTO actions (profile_id, film_id, action, prev, created_at) "
+            "VALUES (?, ?, ?, ?, ?)",
+            (
+                self.profile_id,
+                film_id,
+                action,
+                json.dumps(self._state(conn, film_id)),
+                self._now(),
+            ),
         )
 
     def set_rating(self, film_id: int, score: int, *, log_action: bool = True) -> None:
@@ -614,21 +746,31 @@ class Repository:
             if log_action:
                 self._log(conn, film_id, ACTION_RATE)
             conn.execute(
-                "INSERT INTO ratings (film_id, score, rated_at) VALUES (?, ?, ?) "
-                "ON CONFLICT(film_id) DO UPDATE SET score = excluded.score, rated_at = "
-                "excluded.rated_at",
-                (film_id, note, self._now()),
+                "INSERT INTO ratings (profile_id, film_id, score, rated_at) "
+                "VALUES (?, ?, ?, ?) "
+                "ON CONFLICT(profile_id, film_id) DO UPDATE SET score = excluded.score, "
+                "rated_at = excluded.rated_at",
+                (self.profile_id, film_id, note, self._now()),
             )
-            conn.execute("DELETE FROM film_status WHERE film_id = ?", (film_id,))
+            conn.execute(
+                "DELETE FROM film_status WHERE profile_id = ? AND film_id = ?",
+                (self.profile_id, film_id),
+            )
 
     def delete_rating(self, film_id: int) -> bool:
         with self.db.connection() as conn:
-            cur = conn.execute("DELETE FROM ratings WHERE film_id = ?", (film_id,))
+            cur = conn.execute(
+                "DELETE FROM ratings WHERE profile_id = ? AND film_id = ?",
+                (self.profile_id, film_id),
+            )
             return cur.rowcount > 0
 
     def get_rating(self, film_id: int) -> int | None:
         with self.db.connection() as conn:
-            row = conn.execute("SELECT score FROM ratings WHERE film_id = ?", (film_id,)).fetchone()
+            row = conn.execute(
+                "SELECT score FROM ratings WHERE profile_id = ? AND film_id = ?",
+                (self.profile_id, film_id),
+            ).fetchone()
         return None if row is None else int(row["score"])
 
     def ratings_for_films(self, film_ids: Iterable[int]) -> dict[int, int]:
@@ -639,7 +781,9 @@ class Repository:
             for chunk in _chunks(ids):
                 marks = ",".join("?" * len(chunk))
                 for row in conn.execute(
-                    f"SELECT film_id, score FROM ratings WHERE film_id IN ({marks})", chunk
+                    "SELECT film_id, score FROM ratings WHERE profile_id = ? "
+                    f"AND film_id IN ({marks})",
+                    (self.profile_id, *chunk),
                 ):
                     result[int(row[0])] = int(row[1])
         return result
@@ -649,8 +793,9 @@ class Repository:
             columns = ", ".join("f." + c.strip() for c in FILM_COLUMNS.split(","))
             rows = conn.execute(
                 f"SELECT r.score, r.rated_at, {columns} "
-                "FROM ratings r JOIN films f ON f.id = r.film_id ORDER BY r.rated_at DESC, "
-                "r.film_id DESC"
+                "FROM ratings r JOIN films f ON f.id = r.film_id WHERE r.profile_id = ? "
+                "ORDER BY r.rated_at DESC, r.film_id DESC",
+                (self.profile_id,),
             ).fetchall()
         needle = (query or "").strip().lower()
         result: list[dict[str, Any]] = []
@@ -678,14 +823,19 @@ class Repository:
 
     def count_ratings(self) -> int:
         with self.db.connection() as conn:
-            return int(conn.execute("SELECT COUNT(*) FROM ratings").fetchone()[0])
+            return int(
+                conn.execute(
+                    "SELECT COUNT(*) FROM ratings WHERE profile_id = ?", (self.profile_id,)
+                ).fetchone()[0]
+            )
 
     def ratings_for_cf(self) -> dict[int, int]:
         """{movielens_id: note} for all rated films with a MovieLens id."""
         with self.db.connection() as conn:
             rows = conn.execute(
                 "SELECT f.movielens_id, r.score FROM ratings r JOIN films f ON f.id = r.film_id "
-                "WHERE f.movielens_id IS NOT NULL"
+                "WHERE r.profile_id = ? AND f.movielens_id IS NOT NULL",
+                (self.profile_id,),
             )
             return {int(r[0]): int(r[1]) for r in rows}
 
@@ -695,10 +845,11 @@ class Repository:
             if log_action:
                 self._log(conn, film_id, log_action)
             conn.execute(
-                "INSERT INTO film_status (film_id, status, updated_at) VALUES (?, ?, ?) "
-                "ON CONFLICT(film_id) DO UPDATE SET status = excluded.status, updated_at = "
-                "excluded.updated_at",
-                (film_id, status, self._now()),
+                "INSERT INTO film_status (profile_id, film_id, status, updated_at) "
+                "VALUES (?, ?, ?, ?) "
+                "ON CONFLICT(profile_id, film_id) DO UPDATE SET status = excluded.status, "
+                "updated_at = excluded.updated_at",
+                (self.profile_id, film_id, status, self._now()),
             )
 
     def mark_not_seen(self, film_id: int, *, log_action: bool = True) -> None:
@@ -712,47 +863,65 @@ class Repository:
             self._require_film(conn, film_id)
             if log_action:
                 self._log(conn, film_id, ACTION_LATER)
-            seq = int(conn.execute("SELECT COALESCE(MAX(seq), 0) + 1 FROM deferred").fetchone()[0])
+            seq = int(
+                conn.execute(
+                    "SELECT COALESCE(MAX(seq), 0) + 1 FROM deferred WHERE profile_id = ?",
+                    (self.profile_id,),
+                ).fetchone()[0]
+            )
             conn.execute(
-                "INSERT INTO deferred (film_id, seq) VALUES (?, ?) "
-                "ON CONFLICT(film_id) DO UPDATE SET seq = excluded.seq",
-                (film_id, seq),
+                "INSERT INTO deferred (profile_id, film_id, seq) VALUES (?, ?, ?) "
+                "ON CONFLICT(profile_id, film_id) DO UPDATE SET seq = excluded.seq",
+                (self.profile_id, film_id, seq),
             )
 
     def undo_last(self) -> dict[str, Any] | None:
         """Revert the most recent queue action; returns {"action", "film_id"} or None."""
         with self.db.connection() as conn:
             row = conn.execute(
-                "SELECT id, film_id, action, prev FROM actions ORDER BY id DESC LIMIT 1"
+                "SELECT id, film_id, action, prev FROM actions WHERE profile_id = ? "
+                "ORDER BY id DESC LIMIT 1",
+                (self.profile_id,),
             ).fetchone()
             if row is None:
                 return None
             film_id = int(row["film_id"])
             prev = json.loads(row["prev"])
             if prev.get("score") is None:
-                conn.execute("DELETE FROM ratings WHERE film_id = ?", (film_id,))
+                conn.execute(
+                    "DELETE FROM ratings WHERE profile_id = ? AND film_id = ?",
+                    (self.profile_id, film_id),
+                )
             else:
                 conn.execute(
-                    "INSERT INTO ratings (film_id, score, rated_at) VALUES (?, ?, ?) "
-                    "ON CONFLICT(film_id) DO UPDATE SET score = excluded.score, rated_at = "
-                    "excluded.rated_at",
-                    (film_id, prev["score"], prev.get("rated_at") or self._now()),
+                    "INSERT INTO ratings (profile_id, film_id, score, rated_at) "
+                    "VALUES (?, ?, ?, ?) "
+                    "ON CONFLICT(profile_id, film_id) DO UPDATE SET score = excluded.score, "
+                    "rated_at = excluded.rated_at",
+                    (self.profile_id, film_id, prev["score"], prev.get("rated_at") or self._now()),
                 )
             if prev.get("status") is None:
-                conn.execute("DELETE FROM film_status WHERE film_id = ?", (film_id,))
+                conn.execute(
+                    "DELETE FROM film_status WHERE profile_id = ? AND film_id = ?",
+                    (self.profile_id, film_id),
+                )
             else:
                 conn.execute(
-                    "INSERT INTO film_status (film_id, status, updated_at) VALUES (?, ?, ?) "
-                    "ON CONFLICT(film_id) DO UPDATE SET status = excluded.status",
-                    (film_id, prev["status"], self._now()),
+                    "INSERT INTO film_status (profile_id, film_id, status, updated_at) "
+                    "VALUES (?, ?, ?, ?) "
+                    "ON CONFLICT(profile_id, film_id) DO UPDATE SET status = excluded.status",
+                    (self.profile_id, film_id, prev["status"], self._now()),
                 )
             if prev.get("deferred") is None:
-                conn.execute("DELETE FROM deferred WHERE film_id = ?", (film_id,))
+                conn.execute(
+                    "DELETE FROM deferred WHERE profile_id = ? AND film_id = ?",
+                    (self.profile_id, film_id),
+                )
             else:
                 conn.execute(
-                    "INSERT INTO deferred (film_id, seq) VALUES (?, ?) "
-                    "ON CONFLICT(film_id) DO UPDATE SET seq = excluded.seq",
-                    (film_id, prev["deferred"]),
+                    "INSERT INTO deferred (profile_id, film_id, seq) VALUES (?, ?, ?) "
+                    "ON CONFLICT(profile_id, film_id) DO UPDATE SET seq = excluded.seq",
+                    (self.profile_id, film_id, prev["deferred"]),
                 )
             conn.execute("DELETE FROM actions WHERE id = ?", (row["id"],))
             return {"action": row["action"], "film_id": film_id}
@@ -761,23 +930,37 @@ class Repository:
         with self.db.connection() as conn:
             return {
                 int(r[0]): str(r[1])
-                for r in conn.execute("SELECT film_id, status FROM film_status")
+                for r in conn.execute(
+                    "SELECT film_id, status FROM film_status WHERE profile_id = ?",
+                    (self.profile_id,),
+                )
             }
 
     def rated_film_ids(self) -> set[int]:
         with self.db.connection() as conn:
-            return {int(r[0]) for r in conn.execute("SELECT film_id FROM ratings")}
+            return {
+                int(r[0])
+                for r in conn.execute(
+                    "SELECT film_id FROM ratings WHERE profile_id = ?", (self.profile_id,)
+                )
+            }
 
     def deferred_order(self) -> dict[int, int]:
         """film_id -> defer sequence number (higher = deferred later)."""
         with self.db.connection() as conn:
-            return {int(r[0]): int(r[1]) for r in conn.execute("SELECT film_id, seq FROM deferred")}
+            return {
+                int(r[0]): int(r[1])
+                for r in conn.execute(
+                    "SELECT film_id, seq FROM deferred WHERE profile_id = ?", (self.profile_id,)
+                )
+            }
 
     def count_status(self, status: str) -> int:
         with self.db.connection() as conn:
             return int(
                 conn.execute(
-                    "SELECT COUNT(*) FROM film_status WHERE status = ?", (status,)
+                    "SELECT COUNT(*) FROM film_status WHERE profile_id = ? AND status = ?",
+                    (self.profile_id, status),
                 ).fetchone()[0]
             )
 
@@ -1033,22 +1216,19 @@ class Repository:
 
     # --- recommendations, twins, new releases ---------------------------------------------
     def save_recommendations(self, recs: Sequence[Any], meta: dict[str, Any]) -> None:
+        me = self.profile_id
         with self.db.connection() as conn:
-            conn.execute("DELETE FROM recommendations")
+            conn.execute("DELETE FROM recommendations WHERE profile_id = ?", (self.profile_id,))
             conn.executemany(
-                "INSERT INTO recommendations (movielens_id, film_id, score, support, twin_mean, "
-                "rank) "
-                "VALUES (?, ?, ?, ?, ?, ?)",
+                "INSERT INTO recommendations (profile_id, movielens_id, film_id, score, support, "
+                "twin_mean, rank) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?)",
                 [
-                    (r.movielens_id, r.film_id, r.score, r.support, r.twin_mean, r.rank)
+                    (me, r.movielens_id, r.film_id, r.score, r.support, r.twin_mean, r.rank)
                     for r in recs
                 ],
             )
-            conn.execute(
-                "INSERT INTO settings(key, value) VALUES ('recs_meta', ?) "
-                "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-                (json.dumps(meta, ensure_ascii=False),),
-            )
+            self._put_setting(conn, "recs_meta", meta)
 
     def recommendation_rows(self) -> list[tuple[Any, ...]]:
         """Everything the filters need about each recommendation, in rank order, in one query:
@@ -1060,7 +1240,9 @@ class Repository:
                 "f.runtime, f.genres, f.ml_genres, f.vote_average, "
                 "f.tmdb_id IS NULL OR (f.meta_fetched_at IS NOT NULL "
                 "AND f.providers_fetched_at IS NOT NULL) "
-                "FROM recommendations r JOIN films f ON f.id = r.film_id ORDER BY r.rank"
+                "FROM recommendations r JOIN films f ON f.id = r.film_id WHERE r.profile_id = ? "
+                "ORDER BY r.rank",
+                (self.profile_id,),
             ).fetchall()
         return [tuple(r) for r in rows]
 
@@ -1078,18 +1260,20 @@ class Repository:
         with self.db.connection() as conn:
             rows = conn.execute(
                 "SELECT movielens_id, film_id, score, support, twin_mean, rank FROM "
-                "recommendations ORDER BY rank"
+                "recommendations WHERE profile_id = ? ORDER BY rank",
+                (self.profile_id,),
             )
             return [StoredRecommendation(r[0], r[1], r[2], r[3], r[4], r[5]) for r in rows]
 
     def save_twins(self, twins: Sequence[StoredTwin]) -> None:
         with self.db.connection() as conn:
-            conn.execute("DELETE FROM twins")
+            conn.execute("DELETE FROM twins WHERE profile_id = ?", (self.profile_id,))
             conn.executemany(
-                "INSERT INTO twins (rank, ml_user_id, similarity, overlap, top_movies) VALUES "
-                "(?, ?, ?, ?, ?)",
+                "INSERT INTO twins (profile_id, rank, ml_user_id, similarity, overlap, top_movies) "
+                "VALUES (?, ?, ?, ?, ?, ?)",
                 [
                     (
+                        self.profile_id,
                         t.rank,
                         t.ml_user_id,
                         t.similarity,
@@ -1103,23 +1287,30 @@ class Repository:
     def load_twins(self) -> list[StoredTwin]:
         with self.db.connection() as conn:
             rows = conn.execute(
-                "SELECT rank, ml_user_id, similarity, overlap, top_movies FROM twins ORDER BY rank"
+                "SELECT rank, ml_user_id, similarity, overlap, top_movies FROM twins "
+                "WHERE profile_id = ? ORDER BY rank",
+                (self.profile_id,),
             )
             return [StoredTwin(r[0], r[1], r[2], r[3], json.loads(r[4])) for r in rows]
 
     def save_new_releases(self, film_ids: Sequence[int]) -> None:
         now = self._now()
         with self.db.connection() as conn:
-            conn.execute("DELETE FROM new_releases")
+            conn.execute("DELETE FROM new_releases WHERE profile_id = ?", (self.profile_id,))
             conn.executemany(
-                "INSERT OR IGNORE INTO new_releases (film_id, rank, fetched_at) VALUES (?, ?, ?)",
-                [(fid, rank, now) for rank, fid in enumerate(film_ids, start=1)],
+                "INSERT OR IGNORE INTO new_releases (profile_id, film_id, rank, fetched_at) "
+                "VALUES (?, ?, ?, ?)",
+                [(self.profile_id, fid, rank, now) for rank, fid in enumerate(film_ids, start=1)],
             )
 
     def list_new_releases(self) -> list[int]:
         with self.db.connection() as conn:
             return [
-                int(r[0]) for r in conn.execute("SELECT film_id FROM new_releases ORDER BY rank")
+                int(r[0])
+                for r in conn.execute(
+                    "SELECT film_id FROM new_releases WHERE profile_id = ? ORDER BY rank",
+                    (self.profile_id,),
+                )
             ]
 
     # --- TMDB response cache --------------------------------------------------------------

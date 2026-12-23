@@ -21,6 +21,7 @@ import numpy as np
 from rapidfuzz import fuzz, process
 
 from filmzwilling import matching
+from filmzwilling.backup import backup_ratings
 from filmzwilling.config import RecommenderConfig, Settings
 from filmzwilling.db import Database
 from filmzwilling.evaluate import EvalResult, cross_validate
@@ -174,8 +175,13 @@ class FilmService:
         data: ProcessedData | None = None,
         config: RecommenderConfig | None = None,
         transport: httpx.AsyncBaseTransport | None = None,
+        root: FilmService | None = None,
     ) -> None:
         self.settings = settings
+        # One service per app profile; those of added profiles share data and locks with `root`.
+        self._root = root or self
+        self._others: dict[int, FilmService] = {}
+        self._others_lock = threading.Lock()
         self.config = config or RecommenderConfig()
         if repo is None:
             database = Database(settings.db_path)
@@ -191,11 +197,12 @@ class FilmService:
         self._transport = transport
         self._threads: dict[str, threading.Thread] = {}
         self._thread_lock = threading.Lock()
-        self._compute_lock = threading.Lock()
+        # Shared: two profiles never compute at the same time (memory on a small server).
+        self._compute_lock = root._compute_lock if root else threading.Lock()
         self._items_cache: list[RecItem] | None = None
         self._items_dirty = False
         self._items_built_at = 0.0
-        self._tmdb_missing: set[int] = set()
+        self._tmdb_missing: set[int] = root._tmdb_missing if root else set()
         self._title_index: tuple[list[str], list[int]] | None = None
         self._insights_cache: tuple[Any, dict[str, Any]] | None = None
         self.last_error: str | None = None
@@ -206,8 +213,43 @@ class FilmService:
         self._model_lock = threading.Lock()
         self._tmdb_columns: tuple[np.ndarray, np.ndarray] | None = None
 
+    # --- profiles -------------------------------------------------------------------------
+    def for_profile(self, profile_id: int) -> FilmService:
+        """The service for another app profile (created once, then kept)."""
+        root = self._root
+        if profile_id == root.repo.profile_id:
+            return root
+        with root._others_lock:
+            service = root._others.get(profile_id)
+            if service is None:
+                service = FilmService(
+                    root.settings,
+                    repo=root.repo.for_profile(profile_id),
+                    config=root.config,
+                    transport=root._transport,
+                    root=root,
+                )
+                root._others[profile_id] = service
+            return service
+
+    def all_profiles(self) -> list[FilmService]:
+        return [self.for_profile(p.id) for p in self.repo.list_profiles()]
+
+    def delete_profile(self) -> None:
+        """Delete this profile; its ratings stay as a CSV file in the backup folder."""
+        backup_ratings(self.repo, self.settings.backups_dir)
+        self.repo.delete_profile()
+        with self._root._others_lock:
+            self._root._others.pop(self.repo.profile_id, None)
+
+    def _family(self) -> list[FilmService]:
+        with self._root._others_lock:
+            return [self._root, *self._root._others.values()]
+
     # --- infrastructure -------------------------------------------------------------------
     def data(self) -> ProcessedData | None:
+        if self._root is not self:
+            return self._root.data()
         if self._data_checked:
             return self._data
         with self._data_lock:
@@ -307,8 +349,9 @@ class FilmService:
             return thread is not None and thread.is_alive()
 
     def wait_for_background(self, timeout: float | None = None) -> None:
-        for thread in list(self._threads.values()):
-            thread.join(timeout)
+        for service in self._family() if self._root is self else [self]:
+            for thread in list(service._threads.values()):
+                thread.join(timeout)
 
     # --- rating queue ---------------------------------------------------------------------
     def film_card(self, film: Film, entry: QueueEntry | None = None) -> dict[str, Any]:
@@ -555,7 +598,8 @@ class FilmService:
         return items
 
     def _mark_items_dirty(self) -> None:
-        self._items_dirty = True
+        for service in self._family():  # TMDB data is shared by all profiles
+            service._items_dirty = True
 
     def _rec_cards(self, items: list[RecItem]) -> list[dict[str, Any]]:
         ids = [i.film_id for i in items]

@@ -5,3 +5,4 @@ import "./media.test.js";
 import "./pad.test.js";
 import "./orbit.test.js";
 import "./keyboard.test.js";
+import "./pin.test.js";
