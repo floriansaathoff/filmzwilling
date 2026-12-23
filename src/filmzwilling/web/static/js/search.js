@@ -1,10 +1,10 @@
 // "Suchen": any film with the note the twins predict, rate it right there. The on-screen
 // keyboard makes the text input work with a controller (A on the field opens it).
 import { el, getJSON, putJSON, toast } from "./api.js";
-import { padFocus, setupKeyboard } from "./osk.js";
+import { setupKeyboard } from "./osk.js";
 import { openTrailer } from "./player.js";
 import { openSheet } from "./sheet.js";
-import { icon, setAmbient } from "./ui.js";
+import { icon, padFocus, setAmbient } from "./ui.js";
 
 const form = document.getElementById("search-form");
 const input = document.getElementById("search-input");

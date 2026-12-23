@@ -30,6 +30,7 @@ class Settings:
     data_dir: Path
     tmdb_token: str | None = None
     tmdb_base_url: str = "https://api.themoviedb.org/3"
+    streaming_key: str | None = None
     offline: bool = False
     ca_bundle: Path | None = None
     match_threshold: float = 85.0
@@ -88,6 +89,7 @@ def load_settings(data_dir: Path | None = None, env_file: Path | None = None) ->
         data_dir=Path(data_dir),
         tmdb_token=_env("TMDB_READ_TOKEN", file_values),
         tmdb_base_url=base_url,
+        streaming_key=_env("STREAMING_AVAILABILITY_KEY", file_values),
         offline=offline,
         ca_bundle=Path(ca) if ca else None,
         password_hash=_env("FILMZWILLING_PASSWORD_HASH", file_values),

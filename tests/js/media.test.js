@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { formatTime, isUnplayableError, languageName, seekTarget, trailerLabels } from "../../src/filmzwilling/web/static/js/media.js";
+import { formatTime, isUnplayableError, languageName, parseSound, seekTarget, trailerLabels } from "../../src/filmzwilling/web/static/js/media.js";
 
 test("formatTime", () => {
   assert.equal(formatTime(0), "0:00");
@@ -31,4 +31,14 @@ test("unplayable YouTube errors", () => {
   assert.ok(isUnplayableError(150));
   assert.ok(isUnplayableError("101"));
   assert.ok(!isUnplayableError(0));
+});
+
+test("parseSound: saved volume and mute, with a safe default", () => {
+  const full = { volume: 100, muted: false };
+  assert.deepEqual(parseSound(null), full);
+  assert.deepEqual(parseSound("broken{"), full);
+  assert.deepEqual(parseSound('{"volume":"loud"}'), full);
+  assert.deepEqual(parseSound('{"volume":35,"muted":true}'), { volume: 35, muted: true });
+  assert.deepEqual(parseSound('{"volume":0,"muted":false}'), { volume: 0, muted: false });
+  assert.deepEqual(parseSound('{"volume":250}'), full);
 });

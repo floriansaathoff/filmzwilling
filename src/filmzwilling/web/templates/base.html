@@ -11,18 +11,19 @@
   <link rel="stylesheet" href="/static/css/app.css?v={{ version }}">
   <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
 </head>
-<body data-page="{{ active }}">
+<body data-page="{{ active }}"{% if profile %} data-profile="{{ profile.id }}"{% endif %}>
   <div class="ambient" id="ambient" aria-hidden="true"><img alt="" id="ambient-img"></div>
   <header class="topbar">
     <a class="brand" href="/" aria-label="Filmzwilling, zur Bewertung">{{ icon("twins") }}<span>Filmzwilling</span></a>
-    <nav class="tabs" aria-label="Hauptnavigation">
+    {% if nav %}<nav class="tabs" aria-label="Hauptnavigation">
       {% for href, label, key in nav %}
       <a href="{{ href }}" class="tab{{ ' active' if key == active else '' }}"{% if key == active %} aria-current="page"{% endif %}>{{ label }}</a>
       {% endfor %}
-    </nav>
+    </nav>{% endif %}
     <div class="topbar-right">
       <button type="button" class="icon-btn" id="sound-toggle" aria-pressed="true" title="Soundeffekte an/aus" aria-label="Soundeffekte an/aus">{{ icon("volume") }}</button>
       <button type="button" class="icon-btn pad-indicator" id="pad-indicator" hidden title="Controller verbunden: Hilfe mit Select/View" aria-label="Controller-Hilfe">{{ icon("gamepad") }}</button>
+      {% if profile and nav %}<a class="avatar avatar-{{ profile.color }} avatar-link" id="profile-link" href="/profil?next={{ here | urlencode }}" title="{{ profile.name }}: Profil wechseln" aria-label="Profil {{ profile.name }}, wechseln">{{ profile.name[:1] | upper }}</a>{% endif %}
     </div>
   </header>
   <main class="main main-{{ active }}">

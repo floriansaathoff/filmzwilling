@@ -16,8 +16,10 @@ SCRIPT = Path(__file__).parent / "e2e" / "rate_flow.mjs"
 PLAYER_SCRIPT = Path(__file__).parent / "e2e" / "player_pad.mjs"
 DATA_SCIENCE_SCRIPT = Path(__file__).parent / "e2e" / "datascience_pad.mjs"
 PHONE_SCRIPT = Path(__file__).parent / "e2e" / "phone_layout.mjs"
+WATCH_SCRIPT = Path(__file__).parent / "e2e" / "watch_pad.mjs"
 SEARCH_SCRIPT = Path(__file__).parent / "e2e" / "search_pad.mjs"
 TWIN_SCRIPT = Path(__file__).parent / "e2e" / "twin_filters.mjs"
+PROFILES_SCRIPT = Path(__file__).parent / "e2e" / "profiles_pad.mjs"
 
 
 def playwright_available() -> bool:
@@ -106,3 +108,15 @@ def test_twin_filters_with_controller_and_phone(tmp_path: Path) -> None:
     if not playwright_available():
         pytest.skip("Playwright für Node ist nicht installiert")
     run_against_demo(tmp_path, TWIN_SCRIPT)
+
+
+def test_profiles_with_controller_and_phone(tmp_path: Path) -> None:
+    if not playwright_available():
+        pytest.skip("Playwright für Node ist nicht installiert")
+    run_against_demo(tmp_path, PROFILES_SCRIPT)
+
+
+def test_open_film_at_provider_with_controller(tmp_path: Path) -> None:
+    if not playwright_available():
+        pytest.skip("Playwright für Node ist nicht installiert")
+    run_against_demo(tmp_path, WATCH_SCRIPT)

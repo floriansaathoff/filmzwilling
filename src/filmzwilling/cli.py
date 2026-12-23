@@ -35,6 +35,10 @@ DataDirOption = Annotated[
     ),
 ]
 
+ProfileOption = Annotated[
+    str | None, typer.Option("--profile", help="App-Profil (Standard: das erste)")
+]
+
 
 def _fail(message: str) -> typer.Exit:
     typer.echo(message, err=False)
@@ -45,10 +49,19 @@ def _settings(data_dir: Path | None) -> Settings:
     return load_settings(data_dir=data_dir)
 
 
-def _service(data_dir: Path | None, *, need_data: bool = True) -> FilmService:
+def _service(
+    data_dir: Path | None, *, need_data: bool = True, profile: str | None = None
+) -> FilmService:
     service = FilmService(_settings(data_dir))
     if need_data and service.data() is None:
         raise _fail(NO_DATA_MESSAGE)
+    if profile is not None:
+        profiles = service.repo.list_profiles()
+        found = next((p for p in profiles if p.name.casefold() == profile.casefold()), None)
+        if found is None:
+            names = ", ".join(p.name for p in profiles)
+            raise _fail(f"Profil „{profile}“ gibt es nicht. Vorhanden: {names}")
+        service = service.for_profile(found.id)
     return service
 
 
@@ -124,13 +137,12 @@ def tmdb_sync(
     async def run() -> dict[str, Any]:
         providers = await service.refresh_providers()
         stats = await service.match_pending()
-        metadata = await service.sync_queue_metadata(limit)
-        availability = (
-            await service.refresh_availability(force=False)
-            if service.repo.load_recommendations()
-            else 0
-        )
-        fresh = await service.refresh_new_releases()
+        metadata = availability = fresh = 0
+        for own in service.all_profiles():
+            metadata += await own.sync_queue_metadata(limit)
+            if own.repo.load_recommendations():
+                availability += await own.refresh_availability(force=False)
+            fresh += await own.refresh_new_releases()
         return {
             "providers": len(providers),
             "matched": stats.matched,
@@ -263,11 +275,13 @@ def serve(
     from filmzwilling.web.app import create_app
 
     service = _service(data_dir, need_data=False)
-    backup = backup_ratings(service.repo, service.settings.backups_dir)
-    typer.echo(f"Backup der Bewertungen: {backup}")
+    for own in service.all_profiles():
+        backup = backup_ratings(own.repo, service.settings.backups_dir)
+        typer.echo(f"Backup der Bewertungen: {backup}")
     if service.data() is None:
         typer.echo(NO_DATA_MESSAGE)
-    service.start_twin_backfill()
+    for own in service.all_profiles():
+        own.start_twin_backfill()
     _start(service, host, port, open_browser, create_app)
 
 
@@ -303,9 +317,10 @@ def hash_password_cmd(
 def recommend(
     data_dir: DataDirOption = None,
     top: Annotated[int, typer.Option("--top", help="Anzahl")] = 20,
+    profile: ProfileOption = None,
 ) -> None:
     """Empfehlungen berechnen und die besten 20 zeigen."""
-    service = _service(data_dir)
+    service = _service(data_dir, profile=profile)
     count = service.repo.count_ratings()
     needed = service.config.min_own_ratings
     if count < needed:
@@ -333,9 +348,9 @@ def recommend(
 
 
 @app.command()
-def evaluate(data_dir: DataDirOption = None) -> None:
+def evaluate(data_dir: DataDirOption = None, profile: ProfileOption = None) -> None:
     """5-fache Kreuzvalidierung über die eigenen Bewertungen."""
-    service = _service(data_dir)
+    service = _service(data_dir, profile=profile)
     try:
         result = service.evaluate()
     except ServiceError as exc:
@@ -389,11 +404,21 @@ def check(
 
 
 @app.command("export-ratings")
-def export_ratings_cmd(path: Path, data_dir: DataDirOption = None) -> None:
+def export_ratings_cmd(
+    path: Path, data_dir: DataDirOption = None, profile: ProfileOption = None
+) -> None:
     """Eigene Bewertungen als CSV exportieren."""
-    service = _service(data_dir, need_data=False)
+    service = _service(data_dir, need_data=False, profile=profile)
     count = export_ratings(service.repo, path)
     typer.echo(f"{count} Bewertungen nach {path} exportiert.")
+
+
+@app.command("reset-pin")
+def reset_pin(profile: str, data_dir: DataDirOption = None) -> None:
+    """Vergessene PIN eines Profils entfernen; die App fragt dann nach einer neuen."""
+    service = _service(data_dir, need_data=False, profile=profile)
+    service.repo.set_pin_hash(None)
+    typer.echo(f"PIN von „{profile}“ entfernt. Beim nächsten Öffnen wird eine neue festgelegt.")
 
 
 @app.command()

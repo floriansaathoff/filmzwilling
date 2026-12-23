@@ -375,3 +375,40 @@ oder „[4K UHD]“ werden vor der Suche entfernt. TMDB-Ergebnisse mit `media_ty
 - **Ehrlich zählen.** Passen Filme ohne TMDB-Daten zu allen übrigen Filtern, sagt die Seite, wie
   viele es sind, statt sie still wegzulassen. Filme, die TMDB nicht kennt, merkt sich der Service
   bis zum Neustart.
+
+## Filme beim Anbieter öffnen (23.12.2026)
+
+- **Streaming Availability API statt TMDB-Links.** TMDB liefert nur, wer einen Film zeigt, keine
+  Links zum Film. Die API hat sie, auch für Deutschland, und erlaubt im Gratistarif 1000 Abfragen
+  im Monat samt lokalem Zwischenspeichern. Watchmode gibt Deeplinks nur im Bezahltarif heraus.
+- **Erst beim Klick fragen.** Der Knopf zeigt auf `/api/films/{id}/watch/{anbieter}`, der Server
+  schlägt nach und leitet weiter. So kostet das bloße Öffnen der Filmansicht nichts vom Kontingent.
+  Antworten gelten 14 Tage.
+- **Immer ein Ziel.** Ohne Schlüssel, bei Fehlern oder ohne Treffer geht es zur
+  Anbieterübersicht von TMDB.
+- **Controller.** Nicht jeder Browser wertet einen Controller-Knopf als Klick, dann blockiert er
+  neue Tabs. In dem Fall öffnet sich der Anbieter im selben Tab.
+
+## Profile mit PIN (23.12.2026)
+
+- **Eine Datenbank, Spalte `profile_id`.** Bewertungen, Status, „Später“, Aktionen, Empfehlungen,
+  Zwillinge, Neuerscheinungen und Einstellungen hängen am Profil. Filme, Anbieter, TMDB-Cache und
+  Importe bleiben gemeinsam, sonst müsste jedes Profil Tausende Filme neu bei TMDB laden. Ein
+  `Repository` gehört genau einem Profil, kein Aufrufer reicht eine Id durch. `settings` enthält nur
+  noch gemeinsame Werte (`GLOBAL_SETTINGS`), alles andere liegt in `profile_settings`.
+- **Ein `FilmService` pro Profil** über `for_profile()`. MovieLens-Matrix und Rechensperre teilen
+  sich alle, damit der Speicherbedarf nicht mit den Profilen wächst und nie zwei Neuberechnungen
+  gleichzeitig laufen. Routen bekommen ihn als `svc: Svc`; in `create_app` gibt es absichtlich
+  keine Variable `service` mehr, damit keine Route aus Versehen das erste Profil benutzt.
+- **Migration in einer Transaktion**, vorher eine Kopie der Datei. Bricht sie ab, bleibt Version 2
+  unverändert.
+- **Ein einzelnes Profil ohne PIN wird nicht gefragt.** So ändert sich lokal und direkt nach dem
+  Update nichts. Weitere Profile gehen erst, wenn jedes vorhandene eine PIN hat, sonst könnte jemand
+  Florians Profil mit einer eigenen PIN übernehmen.
+- **PIN ist kein Ersatz für das Passwort.** Gespeichert als PBKDF2-Hash; ein Fehlversuch zählt vor der
+  Prüfung, damit parallele Anfragen das Limit (5 in 5 Minuten, pro Profil) nicht umgehen. Das Cookie
+  gilt 12 Stunden und hängt am PIN-Hash: Eine neue PIN meldet das Profil auf anderen Geräten ab.
+- **Offene Tabs.** Jede Seite schickt ihre Profil-Id mit (`X-Profile`). Nach einem Wechsel in einem
+  anderen Tab lehnt der Server ab (409) und die Seite lädt neu, statt ins falsche Profil zu schreiben.
+- **Importe sind für neue Profile aus**, bis sie ihr eigenes Netflix- oder Prime-Profil wählen. Sonst
+  finge jedes neue Profil mit Florians Sehverlauf an.

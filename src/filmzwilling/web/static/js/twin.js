@@ -1,11 +1,11 @@
 // One twin: all of their MovieLens ratings as a poster grid (paged), sheet with trailer and rating.
 import { el, getJSON, postJSON, toast } from "./api.js";
 import { setupFilterPanel } from "./filterpanel.js";
-import { padFocus, setupKeyboard } from "./osk.js";
+import { setupKeyboard } from "./osk.js";
 import { openTrailer } from "./player.js";
 import { openSheet } from "./sheet.js";
 import { play } from "./sfx.js";
-import { offersNode, setAmbient } from "./ui.js";
+import { offersNode, padFocus, setAmbient } from "./ui.js";
 
 const app = document.getElementById("twin-app");
 const rank = app.dataset.rank;

@@ -10,7 +10,7 @@ import re
 import threading
 import time
 from collections import OrderedDict
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -21,6 +21,7 @@ import numpy as np
 from rapidfuzz import fuzz, process
 
 from filmzwilling import matching
+from filmzwilling.backup import backup_ratings
 from filmzwilling.config import RecommenderConfig, Settings
 from filmzwilling.db import Database
 from filmzwilling.evaluate import EvalResult, cross_validate
@@ -83,14 +84,17 @@ from filmzwilling.tmdb import (
     RELATED_KINDS,
     MovieDetails,
     Provider,
+    ProviderOffer,
     TMDBClient,
     TMDBError,
     Video,
     keywords_key,
     parse_movie,
+    parse_offers,
     parse_videos,
     poster_url,
 )
+from filmzwilling.watchlinks import fetch_links, pick_link, tmdb_watch_url
 
 log = logging.getLogger(__name__)
 
@@ -113,6 +117,9 @@ TWIN_RETRY_SECONDS = 300.0
 # While TMDB data streams in, the filter list is rebuilt in the background at most this often.
 ITEMS_REBUILD_SECONDS = 15.0
 NOT_FOUND_NOTE = "Nicht in MovieLens gefunden."
+# Buttons in the film sheet; more would not fit next to the trailer on a phone.
+WATCH_OPTIONS = 4
+AD_TIER = re.compile(r"\s+(basic\s+|standard\s+)?with ads$", re.IGNORECASE)
 TMDB_MOVIE_URL = "https://www.themoviedb.org/movie/{}"
 CATEGORY_LABELS = {
     "flatrate": "Abo",
@@ -174,8 +181,13 @@ class FilmService:
         data: ProcessedData | None = None,
         config: RecommenderConfig | None = None,
         transport: httpx.AsyncBaseTransport | None = None,
+        root: FilmService | None = None,
     ) -> None:
         self.settings = settings
+        # One service per app profile; those of added profiles share data and locks with `root`.
+        self._root = root or self
+        self._others: dict[int, FilmService] = {}
+        self._others_lock = threading.Lock()
         self.config = config or RecommenderConfig()
         if repo is None:
             database = Database(settings.db_path)
@@ -191,13 +203,16 @@ class FilmService:
         self._transport = transport
         self._threads: dict[str, threading.Thread] = {}
         self._thread_lock = threading.Lock()
-        self._compute_lock = threading.Lock()
+        # Shared: two profiles never compute at the same time (memory on a small server).
+        self._compute_lock = root._compute_lock if root else threading.Lock()
         self._items_cache: list[RecItem] | None = None
         self._items_dirty = False
         self._items_built_at = 0.0
-        self._tmdb_missing: set[int] = set()
+        self._tmdb_missing: set[int] = root._tmdb_missing if root else set()
         self._twin_first: int | None = None
         self._twin_failed_at: float | None = None
+        # Shared: the jobs of several profiles take turns, so TMDB's rate limit holds.
+        self._twin_lock: threading.Lock = root._twin_lock if root else threading.Lock()
         self._title_index: tuple[list[str], list[int]] | None = None
         self._insights_cache: tuple[Any, dict[str, Any]] | None = None
         self.last_error: str | None = None
@@ -208,8 +223,43 @@ class FilmService:
         self._model_lock = threading.Lock()
         self._tmdb_columns: tuple[np.ndarray, np.ndarray] | None = None
 
+    # --- profiles -------------------------------------------------------------------------
+    def for_profile(self, profile_id: int) -> FilmService:
+        """The service for another app profile (created once, then kept)."""
+        root = self._root
+        if profile_id == root.repo.profile_id:
+            return root
+        with root._others_lock:
+            service = root._others.get(profile_id)
+            if service is None:
+                service = FilmService(
+                    root.settings,
+                    repo=root.repo.for_profile(profile_id),
+                    config=root.config,
+                    transport=root._transport,
+                    root=root,
+                )
+                root._others[profile_id] = service
+            return service
+
+    def all_profiles(self) -> list[FilmService]:
+        return [self.for_profile(p.id) for p in self.repo.list_profiles()]
+
+    def delete_profile(self) -> None:
+        """Delete this profile; its ratings stay as a CSV file in the backup folder."""
+        backup_ratings(self.repo, self.settings.backups_dir)
+        self.repo.delete_profile()
+        with self._root._others_lock:
+            self._root._others.pop(self.repo.profile_id, None)
+
+    def _family(self) -> list[FilmService]:
+        with self._root._others_lock:
+            return [self._root, *self._root._others.values()]
+
     # --- infrastructure -------------------------------------------------------------------
     def data(self) -> ProcessedData | None:
+        if self._root is not self:
+            return self._root.data()
         if self._data_checked:
             return self._data
         with self._data_lock:
@@ -309,8 +359,9 @@ class FilmService:
             return thread is not None and thread.is_alive()
 
     def wait_for_background(self, timeout: float | None = None) -> None:
-        for thread in list(self._threads.values()):
-            thread.join(timeout)
+        for service in self._family() if self._root is self else [self]:
+            for thread in list(service._threads.values()):
+                thread.join(timeout)
 
     # --- rating queue ---------------------------------------------------------------------
     def film_card(self, film: Film, entry: QueueEntry | None = None) -> dict[str, Any]:
@@ -558,7 +609,8 @@ class FilmService:
         return items
 
     def _mark_items_dirty(self) -> None:
-        self._items_dirty = True
+        for service in self._family():  # TMDB data is shared by all profiles
+            service._items_dirty = True
 
     def _rec_cards(self, items: list[RecItem]) -> list[dict[str, Any]]:
         ids = [i.film_id for i in items]
@@ -1529,7 +1581,8 @@ class FilmService:
 
         def run() -> None:
             try:
-                asyncio.run(self.backfill_twins())
+                with self._twin_lock:
+                    asyncio.run(self.backfill_twins())
                 self._twin_failed_at = None
             except (TMDBError, httpx.HTTPError) as exc:
                 self._twin_failed_at = time.monotonic()
@@ -1595,6 +1648,7 @@ class FilmService:
             "backdrop_url": None,
             "overview": None,
             "trailers": [],
+            "watch": self._watch_options(film_id, None),
             "online": self.online,
         }
         if film.tmdb_id is None:
@@ -1619,6 +1673,7 @@ class FilmService:
         if details is not None:
             result["backdrop_url"] = poster_url(details.backdrop_path, "w1280")
             result["overview"] = details.overview
+            result["watch"] = self._watch_options(film_id, details.offers)
         result["trailers"] = [
             {
                 "key": v.key,
@@ -1630,6 +1685,55 @@ class FilmService:
             for v in videos[:8]
         ]
         return result
+
+    def _watch_options(
+        self, film_id: int, offers: Sequence[ProviderOffer] | None
+    ) -> list[dict[str, Any]]:
+        """Where to watch a film, best first: my providers, then other subscriptions and free
+        offers, then rent and buy. `offers` None means: use what the database knows."""
+        known: Sequence[Any] = (
+            offers if offers is not None else self.repo.film_offers([film_id]).get(film_id, [])
+        )
+        mine = set(self.default_provider_ids())
+
+        def order(offer: Any) -> tuple[bool, bool, int]:
+            paid = offer.category in ("rent", "buy")
+            return paid, offer.provider_id not in mine, offer.display_priority
+
+        # "Netflix" and "Netflix Standard with Ads" are the same page: one button.
+        options: dict[str, dict[str, Any]] = {}
+        for offer in sorted(known, key=order):
+            options.setdefault(
+                AD_TIER.sub("", offer.provider_name).strip().lower(),
+                {
+                    "provider_id": offer.provider_id,
+                    "name": offer.provider_name,
+                    "category_label": CATEGORY_LABELS.get(offer.category, offer.category),
+                    "logo_url": poster_url(offer.logo_path, "w92"),
+                    "url": f"/api/films/{film_id}/watch/{offer.provider_id}",
+                },
+            )
+        return list(options.values())[:WATCH_OPTIONS]
+
+    async def watch_url(self, film_id: int, provider_id: int) -> str | None:
+        """The film's page at the provider, or TMDB's provider overview if it is unknown."""
+        film = self.repo.get_film(film_id)
+        if film is None or film.tmdb_id is None:
+            return None
+        cached = self.repo.cache_get(f"providers:{film.tmdb_id}")
+        payload = cached[0] if cached else None
+        key = self.settings.streaming_key
+        if key and self.online:
+            offers = self.repo.film_offers([film_id]).get(film_id, [])
+            known: list[Any] = [*offers, *parse_offers(payload)]
+            links = await fetch_links(film.tmdb_id, key, self.repo, transport=self._transport)
+            for offer in known:
+                if offer.provider_id != provider_id:
+                    continue
+                url = pick_link(links, offer.provider_name, offer.category)
+                if url:
+                    return url
+        return tmdb_watch_url(film.tmdb_id, payload)
 
     async def search_tmdb(self, query: str, year: int | None = None) -> list[dict[str, Any]]:
         async with self._client(interactive=True) as client:

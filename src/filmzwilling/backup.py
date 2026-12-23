@@ -9,7 +9,6 @@ from pathlib import Path
 from typing import Any, TextIO
 
 EXPORT_COLUMNS = ("tmdb_id", "movielens_id", "title", "year", "score", "rated_at")
-_BACKUP_RE = re.compile(r"^ratings-\d{4}-\d{2}-\d{2}\.csv$")
 
 
 def write_ratings_csv(repo: Any, out: TextIO) -> int:
@@ -31,13 +30,18 @@ def export_ratings(repo: Any, path: Path) -> int:
 def backup_ratings(
     repo: Any, backups_dir: Path, *, today: date | None = None, keep: int = 14
 ) -> Path:
-    """Write data/backups/ratings-YYYY-MM-DD.csv and keep only the newest `keep` files."""
+    """Write data/backups/ratings-YYYY-MM-DD.csv and keep only the newest `keep` files.
+
+    Profiles after the first one get their own series: ratings-profil<id>-YYYY-MM-DD.csv.
+    """
     backups_dir = Path(backups_dir)
     backups_dir.mkdir(parents=True, exist_ok=True)
     day = today or date.today()
-    target = backups_dir / f"ratings-{day.isoformat()}.csv"
+    prefix = "ratings" if repo.profile_id == 1 else f"ratings-profil{repo.profile_id}"
+    target = backups_dir / f"{prefix}-{day.isoformat()}.csv"
     export_ratings(repo, target)
-    backups = sorted(p for p in backups_dir.iterdir() if _BACKUP_RE.match(p.name))
+    own = re.compile(rf"{prefix}-\d{{4}}-\d{{2}}-\d{{2}}\.csv")
+    backups = sorted(p for p in backups_dir.iterdir() if own.fullmatch(p.name))
     for old in backups[: max(0, len(backups) - keep)]:
         old.unlink()
     return target
