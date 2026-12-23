@@ -924,6 +924,8 @@ body.pad-mode .ds-entry.pad-focus { outline: 3px solid rgb(var(--abyss-accent));
 .avatar-5 { background: linear-gradient(140deg, #9aa5b1, #48525e); }
 .avatar-link { transition: transform 0.37s var(--abyss-ease); }
 .avatar-link:hover { transform: scale(1.06); }
+/* Sound, controller and profile: exactly the same box. */
+.topbar-right > .icon-btn, .topbar-right > .avatar { width: 46px; height: 46px; padding: 0; border: 1px solid var(--line); border-radius: 14px; background-origin: border-box; }
 .topbar-right { grid-column: -2; } /* also without tabs (login, picker) */
 @media (min-width: 1101px) and (max-width: 1360px) {
   .topbar:has(.tabs) .brand span { display: none; } /* room for the avatar next to seven tabs */

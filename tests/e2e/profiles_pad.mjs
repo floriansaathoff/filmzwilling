@@ -62,6 +62,9 @@ try {
   // One profile without PIN: the app opens directly, the avatar leads to the picker.
   await page.goto(`${base}/einstellungen`);
   await page.waitForSelector("#profile-link");
+  const boxes = (p) => p.$$eval(".topbar-right > *", (n) => n.filter((x) => x.offsetWidth).map((x) => [x.offsetWidth, x.offsetHeight, getComputedStyle(x).borderRadius].join(" ")));
+  const header = await boxes(page);
+  check(header.length === 3 && new Set(header).size === 1, `header buttons differ: ${header.join(" | ")}`);
   await page.focus("#open-data-science");
   await press("down");
   check((await focused()).includes("Wechseln"), `profile card not reachable: ${await focused()}`);
@@ -159,6 +162,8 @@ try {
   for (const d of "1234") await mobile.tap(`.pin-key[data-key="${d}"]`);
   await mobile.waitForSelector('body[data-page="ratings"]');
   await mobile.waitForSelector("#profile-link");
+  const small = await boxes(mobile);
+  check(small.length === 2 && new Set(small).size === 1, `header buttons differ on the phone: ${small.join(" | ")}`);
   if (shotDir) { await mobile.goto(`${base}/einstellungen`); await wait(900); await mobile.screenshot({ path: `${shotDir}/settings-phone.png` }); }
   check(errors.length === 0, errors.join("\n"));
   console.log(JSON.stringify({ ok: true }));
