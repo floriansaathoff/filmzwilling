@@ -408,6 +408,9 @@ oder „[4K UHD]“ werden vor der Suche entfernt. TMDB-Ergebnisse mit `media_ty
 - **PIN ist kein Ersatz für das Passwort.** Gespeichert als PBKDF2-Hash; ein Fehlversuch zählt vor der
   Prüfung, damit parallele Anfragen das Limit (5 in 5 Minuten, pro Profil) nicht umgehen. Das Cookie
   gilt 12 Stunden und hängt am PIN-Hash: Eine neue PIN meldet das Profil auf anderen Geräten ab.
+- **Keine Taste vorausgewählt** (28.12.2026). Die 5 war beim Öffnen der PIN-Eingabe markiert und sah
+  aus wie schon getippt. Jetzt ist nichts markiert, erst der erste Druck auf Steuerkreuz oder A setzt
+  die Auswahl auf die 5. Der E2E-Test `profiles_pad.mjs` erwartete das alte Verhalten und ist angepasst.
 - **Offene Tabs.** Jede Seite schickt ihre Profil-Id mit (`X-Profile`). Nach einem Wechsel in einem
   anderen Tab lehnt der Server ab (409) und die Seite lädt neu, statt ins falsche Profil zu schreiben.
 - **Importe sind für neue Profile aus**, bis sie ihr eigenes Netflix- oder Prime-Profil wählen. Sonst

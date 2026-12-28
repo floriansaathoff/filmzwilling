@@ -145,8 +145,14 @@ function askPin({ name, color, title, confirm = false, submit, back, forgot = nu
     forgot ? el("p", { class: "muted pin-hint", text: `PIN vergessen? „filmzwilling reset-pin ${forgot}“ auf dem Server entfernt sie.` }) : null,
   ], {
     pad: (button) => {
-      if (button !== "x") return false;
-      press("delete");
+      if (button === "x") {
+        press("delete");
+        return true;
+      }
+      // No key is selected at first; the D-pad (or A) starts in the middle of the pad.
+      if (!["up", "down", "left", "right", "a"].includes(button) || stage.contains(document.activeElement)) return false;
+      padFocus(keys[PIN_KEYS.indexOf("5")]);
+      play("move");
       return true;
     },
     key: (event) => {
@@ -156,7 +162,7 @@ function askPin({ name, color, title, confirm = false, submit, back, forgot = nu
       return true;
     },
     back: () => press("back"),
-  }, '[data-key="5"]');
+  });
 }
 
 // --- name and colour ---------------------------------------------------------------------
