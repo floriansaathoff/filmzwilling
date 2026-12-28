@@ -22,6 +22,7 @@ TWIN_SCRIPT = Path(__file__).parent / "e2e" / "twin_filters.mjs"
 PROFILES_SCRIPT = Path(__file__).parent / "e2e" / "profiles_pad.mjs"
 
 RATE_BASE_SCRIPT = Path(__file__).parent / "e2e" / "rate_base.mjs"
+PAD_CARRY_SCRIPT = Path(__file__).parent / "e2e" / "pad_carry.mjs"
 
 
 def playwright_available() -> bool:
@@ -128,3 +129,9 @@ def test_quality_bar_and_year_filter(tmp_path: Path) -> None:
     if not playwright_available():
         pytest.skip("Playwright für Node ist nicht installiert")
     run_against_demo(tmp_path, RATE_BASE_SCRIPT)
+
+
+def test_held_button_does_not_act_on_the_next_page(tmp_path: Path) -> None:
+    if not playwright_available():
+        pytest.skip("Playwright für Node ist nicht installiert")
+    run_against_demo(tmp_path, PAD_CARRY_SCRIPT)

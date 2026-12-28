@@ -481,3 +481,14 @@ Neuberechnung.
 - **Jahresfilter gilt für alle Quellen der Warteschlange,** auch für importierte und verschobene
   Filme. Die beliebten Filme füllen sich mit neueren auf, die Größe bleibt also gleich. Filme ohne
   bekanntes Jahr bleiben drin. Bewertungen und Empfehlungen ändert der Filter nicht.
+
+## Gehaltene Controller-Tasten beim Seitenwechsel (28.12.2026)
+
+- **Die alte Seite übergibt, was gedrückt ist.** Jede Seite liest den Controller neu ein und hielt
+  eine noch gedrückte Taste für einen neuen Druck: A markierte auf der neuen Seite gleich etwas,
+  LB/RB konnten Seiten überspringen. Jetzt merkt sich die Seite beim Verlassen die gehaltenen Tasten
+  (`sessionStorage`), und sie wirken erst nach dem Loslassen wieder. Alles beim ersten Einlesen zu
+  ignorieren ginge nicht: Browser melden den Controller oft erst mit einem Tastendruck, und der
+  soll sofort wirken. Deshalb gilt die Übergabe nur in den ersten 300 ms der neuen Seite.
+- **Hat-Achse genau 0 ist keine Richtung.** Manche Controller melden 0, bis das Steuerkreuz zum
+  ersten Mal bewegt wurde; das zählte bisher als „runter“.
