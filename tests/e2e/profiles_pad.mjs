@@ -40,7 +40,13 @@ try {
   const shot = async (name) => { if (shotDir) { await wait(700); await page.screenshot({ path: `${shotDir}/${name}.png` }); } };
   // Walk on the keypad from the focused key to each digit with the D-pad.
   const at = (d) => (d === "0" ? [1, 3] : [(Number(d) - 1) % 3, Math.floor((Number(d) - 1) / 3)]);
+  const onKey = (p) => p.evaluate(() => document.activeElement?.closest(".pin-key")?.dataset.key || null);
   const pin = async (digits) => {
+    // No key is selected at first; the first press on the D-pad starts in the middle.
+    if (!(await onKey(page))) {
+      await press("down");
+      check((await onKey(page)) === "5", `D-pad should start at 5, got ${await onKey(page)}`);
+    }
     for (const d of digits) {
       let [x, y] = at(await focused());
       const [tx, ty] = at(d);
@@ -112,6 +118,10 @@ try {
   await reach('.profile-tile[data-id="1"]', "left");
   await press("a");
   await page.waitForSelector(".pin-pad");
+  check((await onKey(page)) === null, `key ${await onKey(page)} is selected when the PIN pad opens`);
+  await shot("pin-start");
+  await press("a");
+  check((await onKey(page)) === "5" && (await page.$$(".pin-dots .on")).length === 0, "the first A should only show the selection");
   await pin("5555");
   await page.waitForFunction(() => document.querySelector(".pin-head p").textContent.includes("Falsche PIN"));
   await pin("19");
@@ -156,6 +166,7 @@ try {
   await mobile.waitForSelector(".profile-tile");
   await mobile.tap(".profile-tile");
   await mobile.waitForSelector(".pin-pad");
+  check((await onKey(mobile)) === null, "no key should be selected on the phone");
   const fits = await mobile.evaluate(() => ({ wide: document.documentElement.scrollWidth <= innerWidth, bottom: document.querySelector(".pin-pad").getBoundingClientRect().bottom <= innerHeight }));
   check(fits.wide && fits.bottom, `PIN pad does not fit the phone: ${JSON.stringify(fits)}`);
   if (shotDir) { await wait(700); await mobile.screenshot({ path: `${shotDir}/pin-phone.png` }); }
