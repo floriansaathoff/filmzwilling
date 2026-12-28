@@ -523,3 +523,25 @@ def test_twin_detail_filters(service: FilmService, florian_ratings: dict[int, in
 
 def test_twin_detail_without_twins(client: TestClient) -> None:
     assert client.get("/api/twins/1").status_code == 404
+
+
+def test_quality_comes_with_every_queue_action(client: TestClient) -> None:
+    body = client.get("/api/queue?limit=3").json()
+    assert body["quality"]["score"] == 0 and body["quality"]["level"] == "low"
+    film_id = body["items"][0]["film_id"]
+    rated = client.post("/api/rate", json={"film_id": film_id, "score": 8}).json()
+    assert rated["quality"]["score"] > 0
+    assert client.post("/api/undo", json={}).json()["quality"]["score"] == 0
+
+
+def test_min_year_setting_filters_the_queue(client: TestClient, service: FilmService) -> None:
+    assert client.get("/api/settings").json()["queue_min_year"] == 0
+    assert "alle Jahre" in client.get("/").text
+    r = client.put("/api/settings", json={"queue_min_year": 1990})
+    assert r.json()["queue_min_year"] == 1990
+    items = client.get("/api/queue?limit=100").json()["items"]
+    assert items and all(i["year"] is None or i["year"] >= 1990 for i in items)
+    assert "ab 1990" in client.get("/").text
+    # Other settings do not reset it.
+    assert client.put("/api/settings", json={"queue_size": 50}).json()["queue_min_year"] == 1990
+    assert client.put("/api/settings", json={"queue_min_year": 2101}).status_code == 422

@@ -467,3 +467,14 @@ Neuberechnung.
   „war“ auch „warehouse“.
 - **Steuerkreuz und breite Felder.** `pickNeighbor` misst den seitlichen Abstand zu einem breiten
   Element ab dessen Rand statt ab der Mitte, sonst übersprang der Controller das Suchfeld.
+
+## Datenbasis-Balken und Jahresfilter beim Bewerten (28.12.2026)
+
+- **Faustregel statt Messwert.** Der Balken (`quality.py`) ist eine Orientierung, kein gemessener
+  Fehler; den misst der Selbsttest in den Einstellungen. Die Anzahl zählt am meisten (30 Noten 40 %,
+  150 Noten 80 %, 300 Noten 100 %). Gleichförmige Noten und wenige Genres kosten zusammen höchstens
+  40 %. Gelb beginnt bei 33, Grün bei 67 Punkten. Unter 30 Noten bleibt er rot, weil es dann noch
+  keine Empfehlungen gibt. Es zählen nur Filme mit MovieLens-ID, nur damit rechnet das Modell.
+- **Jahresfilter gilt für alle Quellen der Warteschlange,** auch für importierte und verschobene
+  Filme. Die beliebten Filme füllen sich mit neueren auf, die Größe bleibt also gleich. Filme ohne
+  bekanntes Jahr bleiben drin. Bewertungen und Empfehlungen ändert der Filter nicht.

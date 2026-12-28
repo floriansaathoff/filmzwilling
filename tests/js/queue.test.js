@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { Preloader, RatingSession, RetryQueue, mergeQueue } from "../../src/filmzwilling/web/static/js/queue.js";
+import { Preloader, RatingSession, RetryQueue, mergeQueue, stepYear } from "../../src/filmzwilling/web/static/js/queue.js";
 
 function manualTimers() {
   const timers = [];
@@ -163,6 +163,35 @@ test("refill fetches blocks of 20 and skips acted films", async () => {
   assert.equal(new Set(ids).size, ids.length);
   assert.ok(ids.every((id) => id > 11));
   assert.ok(ids.length >= 20);
+});
+
+test("stepYear walks from all years through the decades and back", () => {
+  assert.equal(stepYear(0, 1), 1930);
+  assert.equal(stepYear(0, -1), 0);
+  assert.equal(stepYear(1930, -1), 0);
+  assert.equal(stepYear(1970, 1), 1980);
+  assert.equal(stepYear(1970, -1), 1960);
+  assert.equal(stepYear(1975, 1), 1980);
+  assert.equal(stepYear(1975, -1), 1970);
+  assert.equal(stepYear(2020, 1), 2020);
+});
+
+test("reload replaces the buffer, skips acted films and drops older requests", async () => {
+  const waiting = [];
+  const s = new RatingSession({ fetchBlock: () => new Promise((resolve) => waiting.push(resolve)) });
+  const items = (...ids) => ids.map((id) => ({ film_id: id, poster_url: `/p/${id}` }));
+  const started = s.start();
+  waiting.shift()(items(1, 2, 3));
+  await started;
+  s.act("rate", { score: 5 });
+  const refill = s.refill();
+  const reload = s.reload();
+  waiting.pop()(items(1, 10, 11));
+  await reload;
+  waiting.pop()(items(2, 3, 4));
+  await refill;
+  assert.deepEqual([s.current, ...s.upcoming].map((i) => i.film_id), [10, 11]);
+  assert.equal(s.undo().film_id, 1);
 });
 
 test("empty queue gives null current", async () => {

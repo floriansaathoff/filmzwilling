@@ -106,6 +106,16 @@ export class Preloader {
   }
 }
 
+export const FIRST_YEAR = 1930;
+export const LAST_YEAR = 2020;
+
+/** Next "films from" year of the stepper: 0 (all years), then decades from 1930 to 2020. */
+export function stepYear(year, dir) {
+  if (!year) return dir > 0 ? FIRST_YEAR : 0;
+  const next = (dir > 0 ? Math.floor(year / 10) + 1 : Math.ceil(year / 10) - 1) * 10;
+  return next < FIRST_YEAR ? 0 : Math.min(LAST_YEAR, next);
+}
+
 /** Append fetched items to the buffer, skipping duplicates and films already acted on. */
 export function mergeQueue(buffer, fetched, skipIds = new Set()) {
   const present = new Set(buffer.map((item) => item.film_id));
@@ -132,6 +142,7 @@ export class RatingSession {
     this._history = [];
     this._acted = new Set();
     this._refilling = null;
+    this._epoch = 0;
   }
 
   get current() { return this._buffer[0] || null; }
@@ -139,6 +150,19 @@ export class RatingSession {
   get historySize() { return this._history.length; }
   get lastAction() { return this._history.length ? this._history[this._history.length - 1].type : null; }
   get needsRefill() { return this._buffer.length < this._refillBelow; }
+
+  /**
+   * Replace the buffer after the server's selection changed (e.g. another earliest year). Blocks
+   * requested before are dropped; undo still works.
+   */
+  async reload(pendingCount = 0) {
+    const epoch = ++this._epoch;
+    this._refilling = null;
+    const items = await this._fetchBlock(Math.min(100, this._blockSize + this._acted.size + pendingCount));
+    if (epoch !== this._epoch) return;
+    this._buffer = mergeQueue([], items, this._acted);
+    this._preload();
+  }
 
   async start() {
     const items = await this._fetchBlock(this._blockSize);
@@ -183,13 +207,16 @@ export class RatingSession {
   refill(pendingCount = 0) {
     if (this._refilling) return this._refilling;
     const limit = Math.min(100, this._blockSize + this._buffer.length + this._acted.size + pendingCount);
-    this._refilling = this._fetchBlock(limit)
+    const epoch = this._epoch;
+    const run = this._fetchBlock(limit)
       .then((items) => {
+        if (epoch !== this._epoch) return;
         this._buffer = mergeQueue(this._buffer, items, this._acted);
         this._preload();
       })
-      .finally(() => { this._refilling = null; });
-    return this._refilling;
+      .finally(() => { if (this._refilling === run) this._refilling = null; });
+    this._refilling = run;
+    return run;
   }
 
   _preload() {

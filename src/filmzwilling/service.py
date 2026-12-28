@@ -53,6 +53,7 @@ from filmzwilling.movielens import (
     parse_ml_title,
 )
 from filmzwilling.providers import default_provider_ids
+from filmzwilling.quality import rating_quality
 from filmzwilling.rating_queue import (
     SOURCE_POPULAR,
     Progress,
@@ -413,6 +414,9 @@ class FilmService:
 
     def progress(self) -> Progress:
         return queue_progress(self.repo)
+
+    def rating_quality(self) -> dict[str, Any]:
+        return rating_quality(self.repo.rated_genres(), self.config.min_own_ratings)
 
     def rate(self, film_id: int, score: int, *, from_queue: bool = True) -> bool:
         """Store a rating; returns True if a background recomputation was started."""
@@ -1383,7 +1387,9 @@ class FilmService:
             position = next((i + 1 for i, e in enumerate(queue) if e.film_id == film_id), None)
         film = self.repo.get_film(film_id) if film_id is not None else None
         german_title = film.title if film is not None and film.title else None
-        queue_size = self.repo.get_user_settings().queue_size
+        settings = self.repo.get_user_settings()
+        queue_size, min_year = settings.queue_size, settings.queue_min_year
+        film_year = film.display_year if film is not None else None
         if tmdb_id is None:
             queue_status = "nicht möglich (keine tmdbId in links.csv)"
         elif own is not None:
@@ -1392,6 +1398,8 @@ class FilmService:
             queue_status = f"Platz {position} von {len(queue)}"
         elif self.repo.statuses().get(film_id or -1) == "not_seen":
             queue_status = "als „nicht gesehen“ markiert"
+        elif film_year is not None and film_year < min_year:
+            queue_status = f"nicht enthalten (Filme vor {min_year} sind beim Bewerten ausgeblendet)"
         else:
             queue_status = (
                 f"nicht enthalten (nur die {queue_size} meistbewerteten Filme kommen hinein, "

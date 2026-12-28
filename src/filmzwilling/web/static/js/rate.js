@@ -1,10 +1,10 @@
 // Rating page: Abyss spotlight, optimistic UI, keyboard and controller shortcuts, retry queue,
 // poster/backdrop preloading and the trailer player.
-import { el, formatNumber, getJSON, postJSON, toast } from "./api.js";
+import { el, formatNumber, getJSON, postJSON, putJSON, toast } from "./api.js";
 import { play, rate as rateSound } from "./sfx.js";
 import { keyToAction } from "./keys.js";
 import { isPlayerOpen, openTrailer } from "./player.js";
-import { Preloader, RatingSession, RetryQueue } from "./queue.js";
+import { Preloader, RatingSession, RetryQueue, stepYear } from "./queue.js";
 import { fadeImage, icon, loadMedia, preloadImage, setAmbient } from "./ui.js";
 
 const $ = (id) => document.getElementById(id);
@@ -30,7 +30,7 @@ const session = new RatingSession({
   preloader,
   fetchBlock: async (limit) => {
     const data = await getJSON(`/api/queue?limit=${limit}`);
-    if (!queue.size) setProgress(data.progress);
+    if (!queue.size) setState(data);
     return data.items;
   },
 });
@@ -45,7 +45,7 @@ const queue = new RetryQueue({
   send: async (request) => {
     // keepalive lets an in-flight request finish even if the page is closed meanwhile.
     const data = await postJSON(URLS[request.type], request.body, { keepalive: true });
-    if (data && data.progress && queue.size <= 1) setProgress(data.progress);
+    if (data && data.progress && queue.size <= 1) setState(data);
     if (data && data.recompute_started) toast("Empfehlungen werden im Hintergrund neu berechnet …");
     return true;
   },
@@ -60,9 +60,19 @@ const queue = new RetryQueue({
   },
 });
 
-function setProgress(p) {
+function setState({ progress: p, quality }) {
   progress = { ...p };
   renderProgress();
+  if (quality) renderQuality(quality);
+}
+
+function renderQuality({ score, level, label, hint }) {
+  $("quality").dataset.level = level;
+  $("quality-label").textContent = label;
+  $("quality-hint").textContent = hint;
+  $("quality-fill").style.width = `${score}%`;
+  $("quality-bar").setAttribute("aria-valuenow", score);
+  $("quality-bar").setAttribute("aria-valuetext", label);
 }
 
 function renderProgress() {
@@ -99,6 +109,8 @@ function render() {
     card.hidden = true;
     empty.hidden = false;
     $("rate-dock").hidden = true;
+    $("empty-year").hidden = !minYear;
+    $("empty-year").textContent = `Filme vor ${minYear} sind gerade ausgeblendet. Unten kannst du sie wieder dazunehmen.`;
     return;
   }
   card.hidden = false;
@@ -185,7 +197,7 @@ async function undo() {
   try {
     const data = await postJSON("/api/undo");
     if (data.item) session.unshift(data.item);
-    setProgress(data.progress);
+    setState(data);
     render();
   } catch (error) {
     toast(error.status === 404 ? "Nichts zum Rückgängigmachen" : error.message);
@@ -214,6 +226,75 @@ document.addEventListener("keydown", (event) => {
 });
 
 trailerBtn.addEventListener("click", trailer);
+
+// "Films from": the stepper reacts at once, saving and reloading wait until the steps are done.
+const yearFilter = $("year-filter");
+let minYear = Number(yearFilter.dataset.year);
+let savedYear = minYear;
+let yearTimer = null;
+let yearSaving = Promise.resolve();
+
+function showYear(year) {
+  minYear = year;
+  $("year-label").textContent = year ? `ab ${year}` : "alle Jahre";
+}
+
+async function saveYear() {
+  const year = minYear;
+  if (year === savedYear) return;
+  try {
+    await putJSON("/api/settings", { queue_min_year: year });
+    savedYear = year;
+  } catch (error) {
+    if (minYear === year) showYear(savedYear);
+    toast(error.message, "error");
+    return;
+  }
+  try {
+    await session.reload(queue.size);
+    render();
+  } catch (error) {
+    toast(`Warteschlange konnte nicht geladen werden: ${error.message}`, "error");
+  }
+}
+
+yearFilter.querySelectorAll(".step-btn").forEach((button) =>
+  button.addEventListener("click", () => {
+    const next = stepYear(minYear, Number(button.dataset.dir));
+    if (next === minYear) return;
+    showYear(next);
+    play("toggle");
+    clearTimeout(yearTimer);
+    yearTimer = setTimeout(() => { yearSaving = yearSaving.then(saveYear); }, 450);
+  }),
+);
+window.addEventListener("pagehide", () => {
+  clearTimeout(yearTimer);
+  if (minYear !== savedYear) putJSON("/api/settings", { queue_min_year: minYear }, { keepalive: true }).catch(() => {});
+});
+
+function padFocus(target) {
+  document.querySelectorAll(".pad-focus").forEach((n) => n.classList.remove("pad-focus"));
+  target.classList.add("pad-focus");
+  target.focus({ focusVisible: true });
+  target.scrollIntoView({ block: "nearest" });
+}
+
+// Start jumps to the year filter and back to the notes. The filter sits at the right edge, so
+// "down" from the middle of the dock would skip it and land on the page footer.
+document.addEventListener("fz:pad", (event) => {
+  const { button } = event.detail;
+  const active = document.activeElement;
+  const more = yearFilter.querySelector('[data-dir="1"]');
+  if (button === "start") {
+    event.preventDefault();
+    padFocus(!card.hidden && yearFilter.contains(active) ? scoreButtons[5] : more);
+  } else if (button === "down" && active?.matches('.action[data-action="later"], .action[data-action="undo"], .help summary')) {
+    event.preventDefault();
+    padFocus(more);
+    play("move");
+  }
+});
 
 // Controller: the D-pad moves over the score buttons (A rates via click), X/Y/B/RT are shortcuts.
 const PAD_ACTIONS = { x: { type: "not_seen" }, y: { type: "trailer" }, b: { type: "undo" }, rt: { type: "later" } };

@@ -19,7 +19,7 @@ from filmzwilling.config import Settings
 from filmzwilling.db import FIRST_PROFILE_ID
 from filmzwilling.filters import RecFilter
 from filmzwilling.placeholder import placeholder_svg
-from filmzwilling.repository import MAX_PROFILE_NAME, Profile
+from filmzwilling.repository import MAX_MIN_YEAR, MAX_PROFILE_NAME, Profile
 from filmzwilling.security import (
     PIN_FAILURES,
     PIN_WINDOW,
@@ -107,6 +107,7 @@ class SettingsIn(BaseModel):
     my_profiles: list[str] | None = None
     my_providers: list[int] | None = None
     queue_size: Annotated[int, Field(ge=0, le=100_000)] | None = None
+    queue_min_year: Annotated[int, Field(ge=0, le=MAX_MIN_YEAR)] | None = None
     excluded_genres: list[str] | None = None
 
 
@@ -461,7 +462,8 @@ def create_app(root: FilmService, limiter: LoginLimiter | None = None) -> FastAP
     # --- pages ----------------------------------------------------------------------------
     @app.get("/", response_class=HTMLResponse)
     def rate_page(svc: Svc, request: Request) -> HTMLResponse:
-        return page(request, "rate.html", "rate", progress=svc.progress().as_dict())
+        min_year = svc.repo.get_user_settings().queue_min_year
+        return page(request, "rate.html", "rate", min_year=min_year, **_state(svc))
 
     def provider_chips(svc: FilmService) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
         """Filter chips: my providers and all others."""
@@ -576,15 +578,15 @@ def create_app(root: FilmService, limiter: LoginLimiter | None = None) -> FastAP
     ) -> dict[str, Any]:
         return {
             "items": svc.queue_items(limit=limit, offset=offset),
-            "progress": svc.progress().as_dict(),
+            **_state(svc),
         }
 
     @app.get("/api/progress")
     def progress(svc: Svc) -> dict[str, int]:
         return svc.progress().as_dict()
 
-    def _progress(svc: FilmService) -> dict[str, int]:
-        return svc.progress().as_dict()
+    def _state(svc: FilmService) -> dict[str, Any]:
+        return {"progress": svc.progress().as_dict(), "quality": svc.rating_quality()}
 
     @app.post("/api/rate")
     def rate(svc: Svc, body: RateIn) -> dict[str, Any]:
@@ -600,7 +602,7 @@ def create_app(root: FilmService, limiter: LoginLimiter | None = None) -> FastAP
         return {
             "ok": True,
             "duplicate": duplicate,
-            "progress": _progress(svc),
+            **_state(svc),
             "recompute_started": False if duplicate else bool(outcome),
         }
 
@@ -609,7 +611,7 @@ def create_app(root: FilmService, limiter: LoginLimiter | None = None) -> FastAP
             outcome = svc.run_action(body.client_id, lambda: action(body.film_id))
         except KeyError as exc:
             raise not_found() from exc
-        return {"ok": True, "duplicate": outcome is svc.DUPLICATE, "progress": _progress(svc)}
+        return {"ok": True, "duplicate": outcome is svc.DUPLICATE, **_state(svc)}
 
     @app.post("/api/not-seen")
     def not_seen(svc: Svc, body: FilmIn) -> dict[str, Any]:
@@ -628,11 +630,11 @@ def create_app(root: FilmService, limiter: LoginLimiter | None = None) -> FastAP
         client_id = body.client_id if body else None
         undone = svc.run_action(client_id, svc.undo)
         if undone is svc.DUPLICATE:
-            return {"undone": None, "item": None, "duplicate": True, "progress": _progress(svc)}
+            return {"undone": None, "item": None, "duplicate": True, **_state(svc)}
         if undone is None:
             raise HTTPException(status_code=404, detail="Nichts zum Rückgängigmachen")
         item = undone.pop("item")
-        return {"undone": undone, "item": item, "progress": _progress(svc)}
+        return {"undone": undone, "item": item, **_state(svc)}
 
     @app.post("/api/actions")
     def actions(svc: Svc, body: ActionsIn) -> dict[str, Any]:
@@ -666,7 +668,7 @@ def create_app(root: FilmService, limiter: LoginLimiter | None = None) -> FastAP
                 )
             else:
                 results.append({"type": action.type, "ok": True})
-        return {"results": results, "progress": _progress(svc)}
+        return {"results": results, **_state(svc)}
 
     # --- recommendations ------------------------------------------------------------------
     @app.get("/api/recommendations")
@@ -865,6 +867,7 @@ def create_app(root: FilmService, limiter: LoginLimiter | None = None) -> FastAP
                 for p in svc.repo.list_providers()
             ],
             "queue_size": settings.queue_size,
+            "queue_min_year": settings.queue_min_year,
             "excluded_genres": settings.excluded_genres,
             "all_genres": svc.repo.genres(),
             "evaluation": svc.repo.get_setting("evaluation"),
@@ -884,6 +887,7 @@ def create_app(root: FilmService, limiter: LoginLimiter | None = None) -> FastAP
             my_profiles=body.my_profiles,
             my_providers=body.my_providers,
             queue_size=body.queue_size,
+            queue_min_year=body.queue_min_year,
             excluded_genres=body.excluded_genres,
         )
         return get_settings(svc)

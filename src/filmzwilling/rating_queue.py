@@ -3,7 +3,8 @@
 Order: (1) own profiles, watched to the end, newest first; (2) own profiles, abandoned, unclear or
 unknown; (3) family profiles; (4) MovieLens films by number of ratings until `queue_size` films
 from source 4 are part of the queue. Once the taste model has run, source 4 is asked in its order
-(most informative first) instead of by popularity. Deferred films ("Später") move to the end.
+(most informative first) instead of by popularity. Films from before the profile's
+`queue_min_year` are left out, whatever their source. Deferred films ("Später") move to the end.
 """
 
 from __future__ import annotations
@@ -88,6 +89,9 @@ def _imported_entries(repo: Any) -> list[QueueEntry]:
     entries: list[QueueEntry] = []
     for film_id, film_events in grouped.items():
         film = films.get(film_id)
+        year = film.display_year if film else None
+        if year is not None and year < settings.queue_min_year:
+            continue
         runtime = film.runtime if film else None
         own = [e for e in film_events if e.profile in mine]
         decisive = own or film_events
@@ -169,7 +173,7 @@ def build_queue(repo: Any, *, include_done: bool = False) -> list[QueueEntry]:
     popular: list[QueueEntry] = []
     if settings.queue_size > 0:
         limit = settings.queue_size + len(seen) + len(not_interested)
-        for film_id in repo.popular_film_ids(limit):
+        for film_id in repo.popular_film_ids(limit, settings.queue_min_year):
             if film_id in seen or film_id in not_interested:
                 continue
             popular.append(QueueEntry(film_id=film_id, source=SOURCE_POPULAR))
