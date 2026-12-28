@@ -27,6 +27,7 @@
     </div>
     <div class="empty glass-panel" id="empty" hidden>
       <h1>Alles bewertet</h1>
+      <p id="empty-year" hidden></p>
       <p>Die Warteschlange ist leer. In den <a href="/einstellungen">Einstellungen</a> kannst du sie vergrößern, oder schau dir deine <a href="/empfehlungen">Empfehlungen</a> an.</p>
     </div>
   </div>
@@ -44,8 +45,20 @@
     <details class="help">
       <summary>Tastenkürzel und Controller</summary>
       <p><kbd>0</kbd>–<kbd>9</kbd> Note 0 bis 9 · <kbd>+</kbd> oder <kbd>Z</kbd> Note 10 · <kbd>Leertaste</kbd> nicht gesehen · <kbd>S</kbd> später · <kbd>⌫</kbd> rückgängig · <kbd>T</kbd> Trailer</p>
-      <p>Controller: Steuerkreuz wählt die Note, <kbd class="pad">A</kbd> bewertet · <kbd class="pad">X</kbd> nicht gesehen · <kbd class="pad">Y</kbd> Trailer · <kbd class="pad">RT</kbd> später · <kbd class="pad">B</kbd> zurück · <kbd class="pad">LB</kbd>/<kbd class="pad">RB</kbd> Seite wechseln</p>
+      <p>Controller: Steuerkreuz wählt die Note, <kbd class="pad">A</kbd> bewertet · <kbd class="pad">X</kbd> nicht gesehen · <kbd class="pad">Y</kbd> Trailer · <kbd class="pad">RT</kbd> später · <kbd class="pad">B</kbd> zurück · <kbd class="pad">LB</kbd>/<kbd class="pad">RB</kbd> Seite wechseln · <kbd class="pad">Start</kbd> alte Filme ausblenden</p>
     </details>
+  </div>
+
+  <div class="rate-base glass">
+    <div class="quality" id="quality" data-level="{{ quality.level }}">
+      <p class="quality-text"><span>Deine Datenbasis: <strong id="quality-label">{{ quality.label }}</strong></span> <span class="muted" id="quality-hint">{{ quality.hint }}</span></p>
+      <div class="quality-bar" id="quality-bar" role="meter" aria-label="Qualität deiner Datenbasis" aria-valuemin="0" aria-valuemax="100" aria-valuenow="{{ quality.score }}" aria-valuetext="{{ quality.label }}"><div class="quality-fill" id="quality-fill" style="width: {{ quality.score }}%"></div></div>
+    </div>
+    <div class="year-filter" id="year-filter" role="group" aria-label="Alte Filme ausblenden" data-year="{{ min_year }}">
+      <button type="button" class="step-btn" data-dir="-1" aria-label="Auch ältere Filme zeigen">{{ icon("remove") }}</button>
+      <p class="year-value" aria-live="polite"><span class="muted">Filme</span> <strong id="year-label">{{ "ab %d"|format(min_year) if min_year else "alle Jahre" }}</strong></p>
+      <button type="button" class="step-btn" data-dir="1" aria-label="Mehr alte Filme ausblenden">{{ icon("add") }}</button>
+    </div>
   </div>
 </section>
 {% endblock %}

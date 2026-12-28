@@ -208,6 +208,15 @@ Reihenfolge der Warteschlange: zuerst Filme, die du zu Ende geschaut hast (neues
 abgebrochene oder unklare, dann Filme aus Familienprofilen, dann die meistbewerteten Filme aus
 MovieLens (Standard 1000, in den Einstellungen änderbar).
 
+**Alte Filme ausblenden.** Unten auf der Seite stellst du mit − und + ein, ab welchem Jahr Filme
+gefragt werden („alle Jahre“, dann in Zehnerschritten ab 1930 bis ab 2020). Das gilt pro Profil,
+auch für importierte Filme, aber nur beim Bewerten: Empfehlungen und vorhandene Noten bleiben, wie
+sie sind.
+
+**Deine Datenbasis.** Der Balken daneben zeigt, wie gut deine Noten für Prognosen taugen: rot (noch
+dünn), gelb (brauchbar), grün (stark). Am meisten zählt die Anzahl. Sind alle Noten ähnlich oder
+stammen sie aus wenigen Genres, gibt es Abzug. Darüber steht, was als Nächstes am meisten hilft.
+
 Bewerten auf dem Handy im WLAN:
 
 ```bash
@@ -275,7 +284,7 @@ Controller-Symbol.
 | Y (Dreieck) | Trailer |
 | RT | später |
 | LB / RB | vorherige / nächste Seite |
-| Start | Filter öffnen/schließen (Empfehlungen, Zwilling), X setzt sie zurück |
+| Start | Filter öffnen/schließen (Empfehlungen, Zwilling), X setzt sie zurück; beim Bewerten zum Jahresfilter und zurück |
 | rechter Stick | scrollen |
 | Select / View | Hilfe mit der Belegung |
 

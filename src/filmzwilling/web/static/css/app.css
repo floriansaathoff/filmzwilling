@@ -292,6 +292,24 @@ legend { color: var(--muted); padding: 0 0.4rem; font-size: 0.9rem; }
 .help { margin-top: 0.6rem; color: var(--muted); font-size: 0.88rem; }
 .help summary { cursor: pointer; width: fit-content; border-radius: 6px; }
 .help p { margin: 0.4rem 0; }
+/* Below the dock: how good the own ratings are (red, yellow, green) and the year filter. */
+.rate-base {
+  position: relative; z-index: 3; margin-top: 10px; border-radius: 24px; padding: 10px 15px;
+  display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 0.6rem 2rem;
+}
+.quality { --level: #ff6b6b; min-width: 0; }
+.quality[data-level="medium"] { --level: #ffd166; }
+.quality[data-level="high"] { --level: #4cd98a; }
+.quality-text { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 1rem; margin: 0 0 0.45rem; font-size: 0.9rem; }
+.quality-text strong { color: var(--level); }
+/* Zones as in quality.py: yellow from 33, green from 67. */
+.quality-bar {
+  height: 10px; border-radius: 5px; overflow: hidden;
+  background: linear-gradient(to right, rgba(255, 107, 107, 0.28) 0 32.7%, transparent 32.7% 33.3%, rgba(255, 209, 102, 0.28) 33.3% 66.7%, transparent 66.7% 67.3%, rgba(76, 217, 138, 0.28) 67.3%);
+}
+.quality-fill { height: 100%; min-width: 10px; border-radius: 5px; background: var(--level); transition: width 0.6s var(--abyss-ease), background 0.6s var(--abyss-ease); }
+.year-filter { display: grid; grid-template-columns: 48px 1fr 48px; align-items: center; gap: 6px; }
+.year-value { margin: 0; min-width: 9.5rem; text-align: center; white-space: nowrap; }
 .empty { text-align: center; padding: 3rem 2rem; margin: auto; max-width: 560px; }
 
 /* --- recommendations: hero + Abyss library grid --- */
@@ -550,6 +568,7 @@ body.pad-mode .tile:focus-visible { outline: none; box-shadow: none; }
   .rate-dock { padding: 10px; border-radius: 20px; }
   .score-buttons { grid-template-columns: repeat(6, 1fr); gap: 6px; }
   .score, .action { height: 50px; }
+  .rate-base { grid-template-columns: 1fr; padding: 10px; border-radius: 20px; }
   .action { font-size: 0.85rem; padding: 0.4rem; }
   .action kbd { display: none; }
   .hero { margin: calc(-1 * var(--header-h) - 0.5rem) -0.8rem 1rem; min-height: 60vh; }

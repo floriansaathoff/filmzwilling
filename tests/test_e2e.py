@@ -21,6 +21,8 @@ SEARCH_SCRIPT = Path(__file__).parent / "e2e" / "search_pad.mjs"
 TWIN_SCRIPT = Path(__file__).parent / "e2e" / "twin_filters.mjs"
 PROFILES_SCRIPT = Path(__file__).parent / "e2e" / "profiles_pad.mjs"
 
+RATE_BASE_SCRIPT = Path(__file__).parent / "e2e" / "rate_base.mjs"
+
 
 def playwright_available() -> bool:
     node = shutil.which("node")
@@ -120,3 +122,9 @@ def test_open_film_at_provider_with_controller(tmp_path: Path) -> None:
     if not playwright_available():
         pytest.skip("Playwright für Node ist nicht installiert")
     run_against_demo(tmp_path, WATCH_SCRIPT)
+
+
+def test_quality_bar_and_year_filter(tmp_path: Path) -> None:
+    if not playwright_available():
+        pytest.skip("Playwright für Node ist nicht installiert")
+    run_against_demo(tmp_path, RATE_BASE_SCRIPT)

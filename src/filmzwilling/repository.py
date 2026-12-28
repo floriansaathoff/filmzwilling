@@ -22,6 +22,7 @@ STATUS_NOT_SEEN = "not_seen"
 STATUS_NOT_INTERESTED = "not_interested"
 DEFAULT_QUEUE_SIZE = 1000
 MAX_QUEUE_SIZE = 100_000
+MAX_MIN_YEAR = 2100
 MAX_PROFILES = 12
 MAX_PROFILE_NAME = 20
 # Everything else in get_setting/set_setting belongs to one profile.
@@ -104,6 +105,8 @@ class UserSettings:
     my_profiles: list[str]
     my_providers: list[int] | None
     queue_size: int = DEFAULT_QUEUE_SIZE
+    # Older films are not asked for on the rating page (0 = no limit).
+    queue_min_year: int = 0
     excluded_genres: list[str] = field(default_factory=list)
     # Added profiles: imports count only after picking the own ones (my_profiles).
     imports_opt_in: bool = False
@@ -372,6 +375,7 @@ class Repository:
             my_profiles=list(self.get_setting("my_profiles", [])),
             my_providers=self.get_setting("my_providers", None),
             queue_size=int(self.get_setting("queue_size", DEFAULT_QUEUE_SIZE)),
+            queue_min_year=int(self.get_setting("queue_min_year", 0)),
             excluded_genres=[str(g) for g in self.get_setting("excluded_genres", [])],
             imports_opt_in=bool(self.get_setting("imports_opt_in", False)),
         )
@@ -382,16 +386,21 @@ class Repository:
         my_profiles: list[str] | None = None,
         my_providers: list[int] | None = None,
         queue_size: int | None = None,
+        queue_min_year: int | None = None,
         excluded_genres: list[str] | None = None,
     ) -> UserSettings:
         if queue_size is not None and not 0 <= int(queue_size) <= MAX_QUEUE_SIZE:
             raise ValueError(f"Größe der Warteschlange muss zwischen 0 und {MAX_QUEUE_SIZE} liegen")
+        if queue_min_year is not None and not 0 <= int(queue_min_year) <= MAX_MIN_YEAR:
+            raise ValueError(f"Das früheste Jahr muss zwischen 0 und {MAX_MIN_YEAR} liegen")
         if my_profiles is not None:
             self.set_setting("my_profiles", list(my_profiles))
         if my_providers is not None:
             self.set_setting("my_providers", [int(p) for p in my_providers])
         if queue_size is not None:
             self.set_setting("queue_size", int(queue_size))
+        if queue_min_year is not None:
+            self.set_setting("queue_min_year", int(queue_min_year))
         if excluded_genres is not None:
             names = dict.fromkeys(g.strip() for g in excluded_genres)
             self.set_setting("excluded_genres", [g for g in names if g])
@@ -658,13 +667,15 @@ class Repository:
                 found.update(int(r[0]) for r in rows)
         return [i for i in ids if i in found]
 
-    def popular_film_ids(self, limit: int) -> list[int]:
-        """Films with movielens_id and tmdb_id ordered by popularity rank."""
+    def popular_film_ids(self, limit: int, min_year: int = 0) -> list[int]:
+        """Films with movielens_id and tmdb_id ordered by popularity rank.
+
+        Films from before `min_year` are left out; films without a known year stay."""
         with self.db.connection() as conn:
             rows = conn.execute(
                 "SELECT id FROM films WHERE movielens_id IS NOT NULL AND tmdb_id IS NOT NULL "
-                "ORDER BY popularity_rank, id LIMIT ?",
-                (int(limit),),
+                "AND COALESCE(year, ml_year, ?) >= ? ORDER BY popularity_rank, id LIMIT ?",
+                (int(min_year), int(min_year), int(limit)),
             )
             return [int(r[0]) for r in rows]
 
@@ -845,6 +856,20 @@ class Repository:
                 (self.profile_id,),
             )
             return {int(r[0]): int(r[1]) for r in rows}
+
+    def rated_genres(self) -> list[tuple[int, list[str]]]:
+        """(note, genres) of the rated films the taste model can use (with MovieLens id)."""
+        with self.db.connection() as conn:
+            rows = conn.execute(
+                "SELECT r.score, f.genres, f.ml_genres FROM ratings r "
+                "JOIN films f ON f.id = r.film_id "
+                "WHERE r.profile_id = ? AND f.movielens_id IS NOT NULL",
+                (self.profile_id,),
+            ).fetchall()
+        return [
+            (int(r[0]), json.loads(r[1] or "[]") or german_genres(json.loads(r[2] or "[]")))
+            for r in rows
+        ]
 
     def _set_status(self, film_id: int, status: str, log_action: str | None) -> None:
         with self.db.connection() as conn:

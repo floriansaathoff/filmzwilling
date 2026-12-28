@@ -202,3 +202,31 @@ def test_thumbs_hint(qrepo: Repository) -> None:
     entry = next(x for x in build_queue(qrepo) if x.film_id == b)
     thumbs = [h for h in entry.hints if h["kind"] == "thumbs"]
     assert thumbs and "Florian" in thumbs[0]["text"]
+
+
+def test_min_year_leaves_out_old_films_from_every_source(qrepo: Repository) -> None:
+    before = build_queue(qrepo)
+    assert {e.source for e in before} == {1, 2, 3, 4}
+    # Imported films are from 2001, the MovieLens-only ones from 2000.
+    qrepo.update_user_settings(queue_min_year=2001)
+    entries = build_queue(qrepo)
+    assert SOURCE_POPULAR not in {e.source for e in entries}
+    assert [e.film_id for e in entries] == [e.film_id for e in before if e.source != SOURCE_POPULAR]
+    qrepo.update_user_settings(queue_min_year=2002)
+    assert build_queue(qrepo) == []
+    assert queue_progress(qrepo).total == 0
+    qrepo.update_user_settings(queue_min_year=0)
+    assert build_queue(qrepo) == before
+
+
+def test_min_year_fills_up_with_newer_films_and_keeps_unknown_years(repo: Repository) -> None:
+    years = [1931, 1950, 1994, None, 1972, 1999, 2001]
+    repo.upsert_movielens_films(
+        [
+            MovieLensFilm(i, 500 + i, f"Film {i}", year, ["Drama"], 1000 - i, 3.5, i)
+            for i, year in enumerate(years, start=1)
+        ]
+    )
+    repo.update_user_settings(queue_size=3, queue_min_year=1980)
+    films = repo.get_films(e.film_id for e in build_queue(repo))
+    assert {f.movielens_id for f in films.values()} == {3, 4, 6}

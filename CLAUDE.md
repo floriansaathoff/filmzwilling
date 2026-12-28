@@ -26,6 +26,7 @@ src/filmzwilling/
   importers/        netflix.py, prime.py (header_aliases.py), generic_csv.py, common.py
   abandonment.py    Abbruch-Erkennung, Hinweistexte
   rating_queue.py   Warteschlange (Quellen 1 bis 4, Später, Fortschritt)
+  quality.py        Ampel „Deine Datenbasis“ auf der Bewertungsseite (Anzahl, Streuung, Genres)
   filters.py        Filter und Sortierung der Empfehlungen, URL-Parameter
   themes.py         Themensuche auf der Zwillingsseite (deutsche Begriffe -> TMDB-Schlagwörter)
   security.py       Servermodus: Passwort-Hash, Sitzungs-Cookie, Login-Limit, CSRF, Security-Header

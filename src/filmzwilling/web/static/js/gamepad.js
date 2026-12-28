@@ -197,7 +197,7 @@ const HELP = [
   ["Y", "Trailer abspielen"],
   ["RT", "Später (Bewerten)"],
   ["LB / RB", "Vorherige / nächste Seite"],
-  ["Start", "Filter öffnen/schließen; X setzt sie zurück"],
+  ["Start", "Filter öffnen/schließen; X setzt sie zurück (beim Bewerten: alte Filme ausblenden)"],
   ["Rechter Stick", "Scrollen"],
   ["Suchen", "A im Suchfeld öffnet die Bildschirmtastatur · X löschen · Y Leerzeichen · Start fertig · B schließen"],
   ["Data Science", "Linker Stick drehen · rechter Stick zoomen · ←/→ nächster Punkt · ↑/↓ Gruppe · A Details · LT/RT Genre · Y Autodrehung · X Ansicht zurücksetzen · LB/RB Ansicht · Start Vollbild"],

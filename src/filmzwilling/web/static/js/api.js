@@ -28,7 +28,7 @@ export async function api(method, url, body, { keepalive = false } = {}) {
 
 export const getJSON = (url) => api("GET", url);
 export const postJSON = (url, body = {}, options = {}) => api("POST", url, body, options);
-export const putJSON = (url, body) => api("PUT", url, body);
+export const putJSON = (url, body, options = {}) => api("PUT", url, body, options);
 export const deleteJSON = (url) => api("DELETE", url);
 
 export function el(tag, attrs = {}, ...children) {
