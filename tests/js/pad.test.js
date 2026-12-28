@@ -108,3 +108,23 @@ test("remapped buttons and newlyPressed", async () => {
   assert.deepEqual(newlyPressed(b(1), b(1, 4)), [4]);
   assert.deepEqual(newlyPressed(null, b(3)), [3]);
 });
+
+test("hat axis at exactly 0 (never moved yet) is no direction", async () => {
+  const { hatDirection } = await import("../../src/filmzwilling/web/static/js/pad.js");
+  assert.equal(hatDirection(0), null);
+});
+
+test("buttons held since the previous page act only after being released", async () => {
+  const { BUTTONS, PadReader } = await import("../../src/filmzwilling/web/static/js/pad.js");
+  const pad = (...names) => ({ mapping: "standard", axes: [0, 0, 0, 0], buttons: BUTTONS.map((n) => ({ pressed: names.includes(n), value: 0 })) });
+  const before = new PadReader();
+  before.read(pad("a", "down"), 0);
+  const next = new PadReader();
+  next.carryOver(before.held);
+  assert.deepEqual(next.read(pad("a", "down"), 0), []);
+  assert.deepEqual(next.read(pad("a", "down"), 5000), []);
+  assert.deepEqual(next.read(pad("a", "down", "x"), 5016), [{ button: "x", repeat: false }]);
+  assert.deepEqual(next.read(pad(), 5032), []);
+  assert.deepEqual(next.read(pad("a", "down"), 5048), [{ button: "a", repeat: false }, { button: "down", repeat: false }]);
+  assert.deepEqual(next.read(pad("a", "down"), 5500), [{ button: "down", repeat: true }]);
+});

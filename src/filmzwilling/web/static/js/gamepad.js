@@ -10,6 +10,12 @@ import { icon } from "./ui.js";
 const FOCUSABLE = ['a[href]', "button:not([disabled])", 'input:not([disabled]):not([type="hidden"])', "select:not([disabled])", "summary", '[tabindex="0"]']
   .map((s) => `${s}:not([tabindex="-1"])`).join(", ");
 const REMAP_KEY = "fz-pad-remap";
+// A button that opened this page is often still held when it loads. It must not act here again
+// (A would select note 5, RB would skip a page), so the old page hands over what is held.
+const HELD_KEY = "fz-pad-held";
+// A held button shows up right away; a pad that appears later was woken by a new press.
+const CARRY_MS = 300;
+const loadedAt = performance.now();
 let reader = new PadReader();
 let readerFor = null;
 let running = false;
@@ -35,10 +41,27 @@ function saveRemap(id, remap) {
   localStorage.setItem(REMAP_KEY, JSON.stringify(all));
 }
 
+function takeHeld() {
+  try {
+    const held = JSON.parse(sessionStorage.getItem(HELD_KEY) || "null");
+    sessionStorage.removeItem(HELD_KEY);
+    return held;
+  } catch {
+    return null;
+  }
+}
+
+window.addEventListener("pagehide", () => {
+  if (readerFor === null) return;
+  try { sessionStorage.setItem(HELD_KEY, JSON.stringify({ id: readerFor, ...reader.held })); } catch { /* storage blocked */ }
+});
+
 function readerForPad(pad) {
   if (readerFor !== pad.id) {
     readerFor = pad.id;
     reader = new PadReader({ remap: loadRemap(pad.id) });
+    const held = takeHeld();
+    if (held && held.id === pad.id && performance.now() - loadedAt < CARRY_MS) reader.carryOver(held);
   }
   return reader;
 }

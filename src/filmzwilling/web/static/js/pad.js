@@ -19,10 +19,11 @@ export function stickDirection(x, y, deadzone = 0.5) {
 /**
  * D-pad reported as a single "hat switch" axis (generic HID controllers without the standard
  * mapping): -1 = up, then clockwise in steps of 2/7; values above 1 mean "not pressed".
- * Diagonals count as their vertical part.
+ * Diagonals count as their vertical part. Exactly 0 is no hat position: some browsers report it
+ * until the hat is moved for the first time.
  */
 export function hatDirection(value) {
-  if (typeof value !== "number" || Number.isNaN(value) || value > 1.05 || value < -1.05) return null;
+  if (typeof value !== "number" || Number.isNaN(value) || value > 1.05 || value < -1.05 || Math.abs(value) < 0.05) return null;
   const step = Math.round((value + 1) / (2 / 7));
   return ["up", "up", "right", "down", "down", "down", "left", "up"][step] || null;
 }
@@ -49,6 +50,16 @@ export class PadReader {
     this.down = new Set();
     this.dir = null;
     this.nextRepeat = 0;
+  }
+
+  /** What is held right now, for `carryOver` on the next page. */
+  get held() { return { down: [...this.down], dir: this.dir }; }
+
+  /** Buttons held since the previous page: they only act again after being released. */
+  carryOver({ down = [], dir = null } = {}) {
+    this.down = new Set(down);
+    this.dir = dir;
+    this.nextRepeat = Infinity;
   }
 
   /** @param pad {buttons: [{pressed, value}], axes: number[]} @returns [{button, repeat}] */
